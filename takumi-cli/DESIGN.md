@@ -44,8 +44,8 @@ New behavior arrives as a new flag or subcommand. Changing what an existing flag
 ## Animation and video
 
 - Built-in animated formats (`.gif`, `.apng`) always animate. `.webp` stays a still image unless the user asks for movement with `--fps`, `--duration`, `--from`, or `--to`, so an animated page never turns into a clip by surprise.
-- Video containers (`.mp4`, `.webm`, `.mov`) pipe raw frames into `ffmpeg` on `PATH` using a sibling `.partial.<ext>` file renamed on success, and pass the output as `file:<path>` so colons or leading dashes are never misread. Writing video to stdout is an error; stream APNG with `-o - --format apng` instead.
-- Without `--duration`, `takumi` inspects CSS `@keyframes` and uses the longest finite animation end, or one full cycle of an infinite animation. Still images and PDFs default to the end of finite animations (with infinite animations aligned to the start of their cycle), and `--at` overrides that moment.
+- Every file output (stills, PDFs, streaming animations, and `ffmpeg` video) writes to a uniquely named temporary file created exclusively beside the target, renames it into place on success, and deletes it on failure so existing files and user siblings stay intact. Video containers (`.mp4`, `.webm`, `.mov`) pipe raw frames into `ffmpeg` on `PATH` with `-f <container>` and `file:<path>` so missing extensions, colons, or leading dashes are never misread. Writing video to stdout is an error; stream APNG with `-o - --format apng` instead.
+- Without `--duration`, `takumi` inspects CSS `@keyframes` and uses the longest finite animation end, or one full cycle of an infinite animation. Still images and PDFs default to the end of finite animations, aligning zero-delay infinite animations to the start of their cycle when their combined period LCM stays within 32-bit float millisecond precision (about 4.6 hours) and falling back to the latest finite end otherwise; delayed infinite animations are not aligned. `--at` overrides that moment.
 - `--sheet [n]` renders a labeled contact sheet into a still raster image (`.png`, `.jpg`, `.webp`) using the same timeline flags.
 
 ## Planned

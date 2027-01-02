@@ -8,6 +8,7 @@ use takumi::prelude::{
   AbsoluteColor, Color, ColorInput, FromCssStr, PageName, StyleSheet, Viewport,
   page_rule::{PageContext, PageKind},
 };
+use takumi_core::geometry::Size;
 use takumi_pdf::{
   Attachment, AttachmentRelationship, PageOptions, PageRange, PdfDate, PdfError, PdfMetadata,
   PdfOptions, PdfStandard, Tagging, UncoveredText, render_document as render_pdf,
@@ -486,6 +487,26 @@ fn parse_page_ranges(value: &str) -> Result<PageRanges, String> {
     .map(PageRanges)
 }
 
+/// Resolves the print viewport used to evaluate `@media print` and page dimensions for PDF
+/// timeline inspection.
+fn resolved_print_viewport(document: &Document) -> Viewport {
+  let default_size = Size {
+    width: PageOptions::A4.width,
+    height: PageOptions::A4.height,
+  };
+  let initial = Viewport::print_page(default_size);
+  let context = PageContext::default();
+  let sizing = context.sizing(initial);
+  let descriptors =
+    document
+      .stylesheet
+      .page_descriptors(initial, PageKind::First, &PageName::default(), &context);
+  let size = descriptors.size.map_or(default_size, |page_size| {
+    page_size.resolve(default_size, &sizing)
+  });
+  Viewport::print_page(size)
+}
+
 /// Parses `--background` as a CSS color.
 fn parse_color(value: &str) -> Result<Color, String> {
   ColorInput::from_css_str(value)
@@ -515,7 +536,12 @@ impl PdfFlags {
     let [header, footer] = bands.map(|band| band.map(|document| document.node));
     let time_ms = match at_ms {
       Some(ms) => ms,
-      None => settled_time_ms(&document, Viewport::default(), &fonts, &images),
+      None => settled_time_ms(
+        &document,
+        resolved_print_viewport(&document),
+        &fonts,
+        &images,
+      ),
     };
     let mut options = PdfOptions::builder()
       .document(document.render_options(Viewport::default(), &fonts, images))

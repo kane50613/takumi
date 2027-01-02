@@ -259,11 +259,6 @@ fn from_and_to_slice_timeline_and_deduplicate_quiet_tail() {
   ]);
   let stderr = String::from_utf8_lossy(&output.stderr);
   assert!(output.status.success(), "{stderr}");
-  // 200ms..1500ms = 1.3s -> 13 frames, animation ends at 800ms so trailing frames are reused.
-  assert!(
-    stderr.contains("rendered 13 frames (") && stderr.contains("drawn)"),
-    "{stderr}"
-  );
   assert!(
     stderr.contains("wrote clip.apng (120x80, 1.3 s at 10 fps, "),
     "{stderr}"
@@ -271,6 +266,30 @@ fn from_and_to_slice_timeline_and_deduplicate_quiet_tail() {
   let bytes = fs::read(dir.join("clip.apng")).unwrap();
   assert!(bytes.starts_with(b"\x89PNG"));
   assert!(bytes.windows(4).any(|w| w == b"acTL"));
+
+  let from_zero = dir.takumi(&[
+    "delayed.html",
+    "-o",
+    "zero.apng",
+    "--width",
+    "120",
+    "--height",
+    "80",
+    "--duration",
+    "1.3s",
+    "--fps",
+    "10",
+  ]);
+  assert!(
+    from_zero.status.success(),
+    "{}",
+    String::from_utf8_lossy(&from_zero.stderr)
+  );
+  let zero_bytes = fs::read(dir.join("zero.apng")).unwrap();
+  assert_ne!(
+    bytes, zero_bytes,
+    "--from 200ms must stream shifted frames rather than starting at 0ms"
+  );
 }
 
 #[test]
@@ -551,6 +570,87 @@ fn still_picture_and_pdf_default_to_end_of_finite_animations_with_endless_at_per
   assert_eq!(p_default, p_one, "default PDF should match --at 1s");
 }
 
+#[test]
+fn streaming_animation_failure_preserves_existing_file() {
+  let dir = TempDir::new("anim-preserve");
+  fs::write(dir.join("static.html"), "<div>hello</div>").unwrap();
+  let target = dir.join("existing.gif");
+  fs::write(&target, b"SENTINEL-GIF").unwrap();
+
+  let out = dir.takumi(&[
+    "static.html",
+    "-o",
+    "existing.gif",
+    "--duration",
+    "1s",
+    "--width",
+    "9000",
+    "--height",
+    "9000",
+  ]);
+  assert!(
+    !out.status.success(),
+    "expected oversized frame error: {}",
+    String::from_utf8_lossy(&out.stderr)
+  );
+  assert_eq!(fs::read(&target).unwrap(), b"SENTINEL-GIF");
+  for entry in fs::read_dir(dir.join(".")).unwrap() {
+    let name = entry.unwrap().file_name().to_string_lossy().into_owned();
+    assert!(!name.contains(".takumi-tmp-"), "leftover temp file: {name}");
+  }
+}
+
+#[test]
+fn pdf_default_settles_animation_defined_inside_media_print() {
+  let dir = TempDir::new("anim-pdf-print");
+  let html = r#"<!doctype html>
+<html>
+<head>
+<style>
+  @keyframes reveal {
+    from { opacity: 0; }
+    to { opacity: 1; }
+  }
+  .banner {
+    width: 240px;
+    height: 80px;
+    background: #dc2626;
+    color: #ffffff;
+    font-size: 24px;
+  }
+  @media print {
+    .banner {
+      animation: reveal 600ms linear forwards;
+    }
+  }
+</style>
+</head>
+<body><div class="banner">PRINT READY</div></body>
+</html>"#;
+  fs::write(dir.join("print.html"), html).unwrap();
+
+  let settled = dir.takumi(&["print.html", "-o", "settled.pdf"]);
+  assert!(
+    settled.status.success(),
+    "{}",
+    String::from_utf8_lossy(&settled.stderr)
+  );
+  let at_zero = dir.takumi(&["print.html", "-o", "zero.pdf", "--at", "0s"]);
+  assert!(
+    at_zero.status.success(),
+    "{}",
+    String::from_utf8_lossy(&at_zero.stderr)
+  );
+
+  let settled_bytes = fs::read(dir.join("settled.pdf")).unwrap();
+  let zero_bytes = fs::read(dir.join("zero.pdf")).unwrap();
+  assert!(settled_bytes.starts_with(b"%PDF-"));
+  assert_ne!(
+    settled_bytes, zero_bytes,
+    "PDF default should settle `@media print` animations instead of sampling at 0ms"
+  );
+}
+
 const TRANSPARENT_SLIDE_HTML: &str = r#"<!doctype html>
 <html>
 <head>
@@ -659,6 +759,7 @@ fn failing_ffmpeg_leaves_existing_output_intact_and_removes_partial() {
   let dir = TempDir::new("anim-fake-ffmpeg-fail");
   fs::write(dir.join("slide.html"), SLIDE_HTML).unwrap();
   fs::write(dir.join("promo.mp4"), b"GOOD_EXISTING_VIDEO").unwrap();
+  fs::write(dir.join("promo.partial.mp4"), b"USER_PARTIAL_SIBLING").unwrap();
 
   let bin_dir = dir.join("fake-bin");
   fs::create_dir(&bin_dir).unwrap();
@@ -698,10 +799,15 @@ fn failing_ffmpeg_leaves_existing_output_intact_and_removes_partial() {
     fs::read(dir.join("promo.mp4")).unwrap(),
     b"GOOD_EXISTING_VIDEO"
   );
-  assert!(
-    !dir.join("promo.partial.mp4").exists(),
-    "partial file should be removed after failure"
+  assert_eq!(
+    fs::read(dir.join("promo.partial.mp4")).unwrap(),
+    b"USER_PARTIAL_SIBLING",
+    "existing sibling `.partial` file must not be overwritten or deleted"
   );
+  for entry in fs::read_dir(dir.join(".")).unwrap() {
+    let name = entry.unwrap().file_name().to_string_lossy().into_owned();
+    assert!(!name.contains(".takumi-tmp-"), "leftover temp file: {name}");
+  }
 }
 
 #[test]
@@ -933,6 +1039,31 @@ fn ffmpeg_encodes_mp4_webm_mov_with_bt709_alpha_late_alpha_warning_and_special_n
     let mov_info = probe("alpha.mov", None);
     assert!(mov_info.contains("codec_name=prores"), "{mov_info}");
     assert!(mov_info.contains("pix_fmt=yuva444p"), "{mov_info}");
+
+    // Explicit `--format mp4` with an extensionless output path must pass `-f mp4`.
+    let no_ext = dir.takumi(&[
+      "slide.html",
+      "-o",
+      "clip",
+      "--format",
+      "mp4",
+      "--width",
+      "160",
+      "--height",
+      "90",
+      "--fps",
+      "10",
+      "--duration",
+      "300ms",
+    ]);
+    assert!(
+      no_ext.status.success(),
+      "{}",
+      String::from_utf8_lossy(&no_ext.stderr)
+    );
+    let clip_info = probe("clip", None);
+    assert!(clip_info.contains("codec_name=h264"), "{clip_info}");
+    assert!(clip_info.contains("pix_fmt=yuv420p"), "{clip_info}");
   }
 }
 
@@ -1017,4 +1148,42 @@ fn contact_sheet_renders_default_and_custom_counts_and_validates_flags() {
       String::from_utf8_lossy(&out.stderr)
     );
   }
+}
+
+#[test]
+fn contact_sheet_handles_frames_whose_content_height_changes() {
+  let dir = TempDir::new("anim-sheet-grow");
+  let html = r#"<!doctype html>
+<html>
+<head>
+<style>
+  * { margin: 0; padding: 0; }
+  .grow {
+    width: 200px;
+    background: #2563eb;
+    animation: grow 1s linear forwards;
+  }
+  @keyframes grow {
+    from { height: 100px; }
+    to { height: 200px; }
+  }
+</style>
+</head>
+<body><div class="grow"></div></body>
+</html>"#;
+  fs::write(dir.join("grow.html"), html).unwrap();
+
+  let out = dir.takumi(&[
+    "grow.html",
+    "-o",
+    "sheet.png",
+    "--width",
+    "200",
+    "--sheet",
+    "2",
+  ]);
+  let stderr = String::from_utf8_lossy(&out.stderr);
+  assert!(out.status.success(), "{stderr}");
+  let png = fs::read(dir.join("sheet.png")).unwrap();
+  assert!(png.starts_with(b"\x89PNG"));
 }

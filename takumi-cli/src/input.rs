@@ -4,9 +4,11 @@ use std::{
   env,
   error::Error,
   ffi::{OsStr, OsString},
-  fs,
+  fs::{self, File, OpenOptions},
   io::{self, IsTerminal, Read, Write},
   path::{Path, PathBuf},
+  process,
+  sync::atomic::{AtomicU64, Ordering},
 };
 
 use clap::ValueHint;
@@ -434,6 +436,118 @@ fn utf8_html(bytes: Vec<u8>, name: &str) -> Result<String, Box<dyn Error>> {
   })
 }
 
+static TEMP_OUTPUT_SEQ: AtomicU64 = AtomicU64::new(0);
+
+fn format_output_parent_error(output: &Path, error: io::Error) -> String {
+  match output
+    .parent()
+    .filter(|parent| !parent.as_os_str().is_empty() && !parent.is_dir())
+  {
+    Some(parent) if parent.exists() => {
+      format!(
+        "{}: {} is not a directory.",
+        output.display(),
+        parent.display()
+      )
+    }
+    Some(parent) => format!(
+      "{}: the directory {} does not exist. Create it before writing there.",
+      output.display(),
+      parent.display()
+    ),
+    None => format!("{}: {error}", output.display()),
+  }
+}
+
+/// An exclusively created temporary file beside its destination that commits atomically on
+/// success and removes itself on drop if uncommitted.
+pub(crate) struct StagedOutput {
+  target: PathBuf,
+  temp_path: PathBuf,
+  file: Option<File>,
+  committed: bool,
+}
+
+impl StagedOutput {
+  /// Creates a uniquely named temporary file in `target`'s parent directory using `create_new`.
+  pub(crate) fn create(output: &Path) -> Result<Self, Box<dyn Error>> {
+    // A link stays a link, and the file it names is replaced.
+    let target = fs::canonicalize(output).unwrap_or_else(|_| output.to_path_buf());
+    let parent = target
+      .parent()
+      .filter(|dir| !dir.as_os_str().is_empty())
+      .unwrap_or_else(|| Path::new("."));
+    let base_name = target.file_name().unwrap_or_else(|| OsStr::new("output"));
+    let pid = process::id();
+
+    for _ in 0..64 {
+      let seq = TEMP_OUTPUT_SEQ.fetch_add(1, Ordering::Relaxed);
+      let mut temp_name = OsString::from(".");
+      temp_name.push(base_name);
+      temp_name.push(format!(".takumi-tmp-{pid}-{seq}"));
+      let temp_path = parent.join(temp_name);
+
+      match OpenOptions::new()
+        .write(true)
+        .create_new(true)
+        .open(&temp_path)
+      {
+        Ok(file) => {
+          return Ok(Self {
+            target,
+            temp_path,
+            file: Some(file),
+            committed: false,
+          });
+        }
+        Err(error) if error.kind() == io::ErrorKind::AlreadyExists => continue,
+        Err(error) => return Err(format_output_parent_error(output, error).into()),
+      }
+    }
+
+    Err(
+      format!(
+        "{}: could not allocate a unique temporary file.",
+        output.display()
+      )
+      .into(),
+    )
+  }
+
+  /// Takes the open file handle for writing directly from Rust.
+  pub(crate) fn take_file(&mut self) -> Result<File, Box<dyn Error>> {
+    self
+      .file
+      .take()
+      .ok_or_else(|| "staged output file handle was already taken".into())
+  }
+
+  /// Closes the open file handle and returns the staged path so an external tool (such as
+  /// `ffmpeg`) can write into it while [`StagedOutput`] still owns cleanup.
+  pub(crate) fn release_for_external_writer(&mut self) -> &Path {
+    self.file = None;
+    &self.temp_path
+  }
+
+  /// Atomically replaces the destination file with the staged temporary file.
+  pub(crate) fn commit(mut self) -> Result<(), Box<dyn Error>> {
+    self.file = None;
+    fs::rename(&self.temp_path, &self.target)
+      .map_err(|error| format!("{}: {error}", self.target.display()))?;
+    self.committed = true;
+    Ok(())
+  }
+}
+
+impl Drop for StagedOutput {
+  fn drop(&mut self) {
+    if !self.committed {
+      self.file = None;
+      let _ = fs::remove_file(&self.temp_path);
+    }
+  }
+}
+
 /// Where the rendered file goes, or a list of what it would load instead.
 #[derive(clap::Args)]
 pub(crate) struct OutputArgs {
@@ -495,27 +609,19 @@ impl OutputArgs {
     log::info!(target: "takumi::output", "writing {}", output.display());
 
     if output != Path::new("-") {
-      return fs::write(output, bytes).map_err(|error| {
-        match output
-          .parent()
-          .filter(|parent| !parent.as_os_str().is_empty() && !parent.is_dir())
-        {
-          Some(parent) if parent.exists() => {
-            format!(
-              "{}: {} is not a directory.",
-              output.display(),
-              parent.display()
-            )
-          }
-          Some(parent) => format!(
-            "{}: the directory {} does not exist. Create it before writing there.",
-            output.display(),
-            parent.display()
-          ),
-          None => format!("{}: {error}", output.display()),
-        }
-        .into()
-      });
+      let is_special = fs::metadata(output).is_ok_and(|meta| !meta.is_file() && !meta.is_dir());
+      if is_special {
+        return fs::write(output, bytes)
+          .map_err(|error| format_output_parent_error(output, error).into());
+      }
+      let mut staged = StagedOutput::create(output)?;
+      let mut file = staged.take_file()?;
+      file
+        .write_all(bytes)
+        .and_then(|()| file.flush())
+        .map_err(|error| format!("{}: {error}", output.display()))?;
+      drop(file);
+      return staged.commit();
     }
 
     let mut stdout = io::stdout().lock();
@@ -531,7 +637,9 @@ impl OutputArgs {
 
 #[cfg(test)]
 mod tests {
-  use super::prepare_svg_document;
+  use std::{fs, io::Write};
+
+  use super::{StagedOutput, prepare_svg_document};
 
   #[test]
   fn a_quoted_bracket_does_not_end_the_svg_tag() {
@@ -543,5 +651,43 @@ mod tests {
       html.contains(r#"aria-label="a > b" fill="red" viewBox="0 0 120 80"></svg>"#),
       "{html}"
     );
+  }
+
+  #[test]
+  fn staged_output_is_unique_cleans_up_on_drop_and_preserves_siblings() {
+    let dir = std::env::temp_dir().join(format!("takumi-staged-test-{}", std::process::id()));
+    let _ = fs::remove_dir_all(&dir);
+    fs::create_dir_all(&dir).unwrap();
+
+    let target = dir.join("promo.mp4");
+    let sibling = dir.join("promo.partial.mp4");
+    fs::write(&target, b"original").unwrap();
+    fs::write(&sibling, b"user-sibling").unwrap();
+
+    let first = StagedOutput::create(&target).unwrap();
+    let mut second = StagedOutput::create(&target).unwrap();
+    let first_tmp = first.temp_path.clone();
+    let second_tmp = second.temp_path.clone();
+
+    assert_ne!(first_tmp, second_tmp);
+    assert_ne!(first_tmp, sibling);
+    assert_ne!(second_tmp, sibling);
+    assert!(first_tmp.exists());
+
+    drop(first);
+    assert!(!first_tmp.exists());
+    assert_eq!(fs::read(&target).unwrap(), b"original");
+    assert_eq!(fs::read(&sibling).unwrap(), b"user-sibling");
+
+    let mut file = second.take_file().unwrap();
+    file.write_all(b"replacement").unwrap();
+    drop(file);
+    second.commit().unwrap();
+
+    assert!(!second_tmp.exists());
+    assert_eq!(fs::read(&target).unwrap(), b"replacement");
+    assert_eq!(fs::read(&sibling).unwrap(), b"user-sibling");
+
+    let _ = fs::remove_dir_all(&dir);
   }
 }

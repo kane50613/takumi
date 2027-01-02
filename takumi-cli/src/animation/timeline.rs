@@ -470,16 +470,44 @@ impl<T> WorkQueue<T> {
   }
 
   fn push(&self, task: RenderTask<T>) {
-    if let Ok(mut guard) = self.jobs.lock() {
-      guard.0.push_back(task);
-      self.ready.notify_one();
+    let rejected = {
+      let Ok(mut guard) = self.jobs.lock() else {
+        finish_slot(&task.slot, Err("render worker state poisoned".to_owned()));
+        return;
+      };
+      if guard.1 {
+        Some(task)
+      } else {
+        guard.0.push_back(task);
+        self.ready.notify_one();
+        None
+      }
+    };
+    if let Some(task) = rejected {
+      finish_slot(&task.slot, Err("render cancelled".to_owned()));
     }
   }
 
-  fn close(&self) {
+  /// Marks the queue as having no more tasks to push; workers drain what is already queued.
+  fn finish(&self) {
     if let Ok(mut guard) = self.jobs.lock() {
       guard.1 = true;
       self.ready.notify_all();
+    }
+  }
+
+  /// Closes the queue immediately and fails any unpopped tasks so no waiting slot can hang.
+  fn cancel(&self) {
+    let remaining = {
+      let Ok(mut guard) = self.jobs.lock() else {
+        return;
+      };
+      guard.1 = true;
+      self.ready.notify_all();
+      std::mem::take(&mut guard.0)
+    };
+    for task in remaining {
+      finish_slot(&task.slot, Err("render cancelled".to_owned()));
     }
   }
 
@@ -504,6 +532,42 @@ fn finish_slot<T>(slot: &FrameSlot<T>, outcome: FrameOutcome<T>) {
   if let Ok(mut guard) = slot.0.lock() {
     *guard = Some(outcome);
     slot.1.notify_one();
+  }
+}
+
+struct SlotGuard<T> {
+  slot: Option<FrameSlot<T>>,
+}
+
+impl<T> SlotGuard<T> {
+  fn new(slot: FrameSlot<T>) -> Self {
+    Self { slot: Some(slot) }
+  }
+
+  fn finish(mut self, outcome: FrameOutcome<T>) {
+    if let Some(slot) = self.slot.take() {
+      finish_slot(&slot, outcome);
+    }
+  }
+}
+
+impl<T> Drop for SlotGuard<T> {
+  fn drop(&mut self) {
+    if let Some(slot) = self.slot.take() {
+      finish_slot(&slot, Err("render worker stopped unexpectedly".to_owned()));
+    }
+  }
+}
+
+struct QueueCloseGuard<'a, T> {
+  queue: &'a WorkQueue<T>,
+  cancelled: &'a AtomicBool,
+}
+
+impl<T> Drop for QueueCloseGuard<'_, T> {
+  fn drop(&mut self) {
+    self.cancelled.store(true, Ordering::Relaxed);
+    self.queue.cancel();
   }
 }
 
@@ -533,11 +597,13 @@ impl AnimationJob<'_> {
     Ok(logger::report(options, render)?)
   }
 
-  /// Renders a specific list of timestamps in parallel, returning bitmaps in the same order.
-  pub(crate) fn render_at_times(
+  /// Renders `times_ms` in parallel, converting each frame on its worker thread before storing
+  /// the result so full-resolution bitmaps do not accumulate in memory.
+  pub(crate) fn render_at_times_with<T: Send + 'static>(
     &self,
     times_ms: &[u64],
-  ) -> Result<Vec<Arc<Bitmap>>, Box<dyn Error>> {
+    convert: impl Fn(Bitmap) -> T + Sync,
+  ) -> Result<Vec<T>, Box<dyn Error>> {
     if times_ms.is_empty() {
       return Ok(Vec::new());
     }
@@ -546,17 +612,18 @@ impl AnimationJob<'_> {
     if workers == 1 || times_ms.len() == 1 {
       return times_ms
         .iter()
-        .map(|&t| self.render_frame(t).map(Arc::new))
+        .map(|&t| self.render_frame(t).map(&convert))
         .collect();
     }
 
     let next = Mutex::new(0usize);
-    let results: Mutex<Vec<Option<Arc<Bitmap>>>> = Mutex::new(vec![None; times_ms.len()]);
+    let results: Mutex<Vec<Option<T>>> = Mutex::new((0..times_ms.len()).map(|_| None).collect());
     let first_error: Mutex<Option<String>> = Mutex::new(None);
     let cancelled = AtomicBool::new(false);
 
     thread::scope(|scope| {
       let mut handles = Vec::with_capacity(workers);
+      let convert_ref = &convert;
       for _ in 0..workers {
         let next = &next;
         let results = &results;
@@ -584,8 +651,9 @@ impl AnimationJob<'_> {
               let time_ms = times_ms[index];
               match self.render_frame(time_ms) {
                 Ok(bitmap) => {
+                  let converted = convert_ref(bitmap);
                   if let Ok(mut guard) = results.lock() {
-                    guard[index] = Some(Arc::new(bitmap));
+                    guard[index] = Some(converted);
                   }
                 }
                 Err(error) => {
@@ -672,9 +740,13 @@ impl AnimationJob<'_> {
     let mut drawn_frames: u32 = u32::from(begin_index > 0);
     let queue = WorkQueue::<T>::new();
     let cancelled = AtomicBool::new(false);
-    let (tx, rx) = mpsc::sync_channel::<OrderedFrame<T>>(workers * 2);
 
     let consumer_result: Result<(), Box<dyn Error>> = thread::scope(|scope| {
+      let _close_queue = QueueCloseGuard {
+        queue: &queue,
+        cancelled: &cancelled,
+      };
+      let (tx, rx) = mpsc::sync_channel::<OrderedFrame<T>>(workers * 2);
       let mut handles = Vec::with_capacity(workers + 1);
       let convert_ref = &convert;
 
@@ -685,19 +757,21 @@ impl AnimationJob<'_> {
           .stack_size(RENDER_STACK_SIZE)
           .spawn_scoped(scope, move || {
             while let Some(task) = queue.pop(cancelled) {
-              if cancelled.load(Ordering::Relaxed) {
-                return;
-              }
-              let outcome = self
-                .render_frame(task.time_ms)
-                .map_err(|error| error.to_string())
-                .and_then(convert_ref)
-                .map(Arc::new);
+              let slot = SlotGuard::new(task.slot);
+              let outcome = if cancelled.load(Ordering::Relaxed) {
+                Err("render cancelled".to_owned())
+              } else {
+                self
+                  .render_frame(task.time_ms)
+                  .map_err(|error| error.to_string())
+                  .and_then(convert_ref)
+                  .map(Arc::new)
+              };
               let failed = outcome.is_err();
-              finish_slot(&task.slot, outcome);
+              slot.finish(outcome);
               if failed {
                 cancelled.store(true, Ordering::Relaxed);
-                queue.close();
+                queue.cancel();
                 return;
               }
             }
@@ -744,10 +818,11 @@ impl AnimationJob<'_> {
 
             if tx.send(message).is_err() {
               cancelled_ref.store(true, Ordering::Relaxed);
+              queue_ref.cancel();
               break;
             }
           }
-          queue_ref.close();
+          queue_ref.finish();
         })
         .map_err(|error| -> Box<dyn Error> {
           format!("could not start the frame planner: {error}").into()
@@ -755,7 +830,7 @@ impl AnimationJob<'_> {
       handles.push(planner);
 
       let mut outcome: Result<(), Box<dyn Error>> = Ok(());
-      for frame in rx {
+      for frame in &rx {
         let step = match frame {
           OrderedFrame::Rendered {
             index,
@@ -777,13 +852,14 @@ impl AnimationJob<'_> {
 
         if let Err(error) = step {
           cancelled.store(true, Ordering::Relaxed);
-          queue.close();
+          queue.cancel();
           outcome = Err(error);
           break;
         }
       }
 
-      queue.close();
+      drop(rx);
+      queue.finish();
       for handle in handles {
         let _ = handle.join();
       }
@@ -931,5 +1007,111 @@ mod tests {
       .map(|i| window.frame_duration_ms(i))
       .sum();
     assert_eq!(total, 1000);
+  }
+
+  fn test_animation_document() -> crate::document::Document {
+    use takumi::{
+      parse_html,
+      prelude::{FromHtmlOptions, StyleSheet},
+    };
+    let html = r#"<!doctype html><style>
+      @keyframes move { from { opacity: 0.1; } to { opacity: 1; } }
+      div { width: 16px; height: 16px; background: red; animation: move 1s linear both; }
+    </style><div></div>"#;
+    let parsed = parse_html(html, FromHtmlOptions::builder().document(true).build()).unwrap();
+    crate::document::Document {
+      node: parsed.node,
+      stylesheet: Arc::new(StyleSheet::parse_owned_list_loosy(parsed.css)),
+      base: url::Url::parse("file:///test.html").unwrap(),
+      title: None,
+      lang: None,
+      meta: Vec::new(),
+      has_scripts: false,
+    }
+  }
+
+  fn run_with_timeout(
+    work: impl FnOnce() -> Result<(), String> + Send + 'static,
+  ) -> Result<(), String> {
+    let (tx, rx) = mpsc::channel();
+    thread::spawn(move || {
+      let _ = tx.send(work());
+    });
+    rx.recv_timeout(std::time::Duration::from_secs(5))
+      .expect("stream_frames hung past 5s timeout")
+  }
+
+  #[test]
+  fn stream_frames_returns_promptly_when_consumer_fails_a_later_frame() {
+    let err = run_with_timeout(|| {
+      let document = test_animation_document();
+      let fonts = Fonts::default();
+      let images = Images::new();
+      let viewport = Viewport::new((16, 16));
+      let summary = inspect_timeline(&document, viewport, &fonts, &images);
+      let window = TimelineWindow::resolve(0, None, Some(1000), 16, &summary).unwrap();
+      let job = AnimationJob {
+        document: &document,
+        viewport,
+        fonts: &fonts,
+        images: &images,
+        window,
+        summary,
+      };
+      job
+        .stream_frames(None, Ok, |index, _, _, _| {
+          if index == 4 {
+            return Err("consumer rejected frame 4".into());
+          }
+          Ok(())
+        })
+        .map(|_| ())
+        .map_err(|error| error.to_string())
+    })
+    .unwrap_err();
+    assert!(err.contains("consumer rejected frame 4"), "{err}");
+  }
+
+  #[test]
+  fn stream_frames_returns_promptly_when_worker_fails_a_later_frame() {
+    let err = run_with_timeout(|| {
+      let document = test_animation_document();
+      let fonts = Fonts::default();
+      let images = Images::new();
+      let viewport = Viewport::new((16, 16));
+      let summary = inspect_timeline(&document, viewport, &fonts, &images);
+      let window = TimelineWindow::resolve(0, None, Some(1000), 16, &summary).unwrap();
+      let job = AnimationJob {
+        document: &document,
+        viewport,
+        fonts: &fonts,
+        images: &images,
+        window,
+        summary,
+      };
+      let calls = std::sync::atomic::AtomicUsize::new(0);
+      job
+        .stream_frames(
+          None,
+          |bitmap| {
+            let n = calls.fetch_add(1, Ordering::Relaxed);
+            if n == 0 {
+              thread::sleep(std::time::Duration::from_millis(40));
+            }
+            if n == 2 {
+              return Err("worker failed on later frame".to_owned());
+            }
+            Ok(bitmap)
+          },
+          |_, _, _, _| Ok(()),
+        )
+        .map(|_| ())
+        .map_err(|error| error.to_string())
+    })
+    .unwrap_err();
+    assert!(
+      err.contains("worker failed on later frame") || err.contains("render cancelled"),
+      "{err}"
+    );
   }
 }

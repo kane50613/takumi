@@ -50,7 +50,7 @@ takumi promo.html -o sheet.png --sheet
 
 Without `--duration`, `takumi` measures the document's CSS animations and stops when the longest finite animation finishes, or after one full cycle of an infinite animation. Use `--fps`, `--duration`, `--from`, and `--to` to override the frame rate or slice the timeline.
 
-Still images (including `.webp` without timeline flags) and PDFs rendered by the CLI default to the end of finite animations (with infinite animations aligned to the start of their cycle), so pages with fade-in animations appear settled. Pass `--at` to sample any exact moment instead. In the JavaScript library, `render()` keeps `timeMs: 0`.
+Still images (including `.webp` without timeline flags) and PDFs rendered by the CLI default to the end of finite animations so pages with fade-in animations appear settled. Zero-delay infinite animations align to the start of their cycle when the least common multiple of their periods stays within 32-bit float millisecond precision (about 4.6 hours); delayed infinite animations are not aligned, and overflowing cycles fall back to the latest finite end. Pass `--at` to sample any exact moment instead. In the JavaScript library, `render()` keeps `timeMs: 0`.
 
 To supply your own `ffmpeg` flags, stream APNG to standard output and pipe it directly into `ffmpeg`.
 

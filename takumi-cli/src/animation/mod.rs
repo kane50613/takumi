@@ -6,22 +6,17 @@ pub(crate) mod sheet;
 pub(crate) mod timeline;
 
 use std::{
-  borrow::Cow,
   error::Error,
-  fs::File,
   io::{self, BufWriter, IsTerminal, Write},
-  path::Path,
-  sync::Arc,
   time::{Duration, Instant},
 };
 
 use takumi::{
   prelude::{
-    AnimatedGifOptions, AnimatedPngOptions, AnimatedWebpOptions, AnimationFormat, AnimationFrame,
-    Bitmap, SequentialScene, Viewport,
+    AnimatedGifOptions, AnimatedPngOptions, AnimatedWebpOptions, AnimationFormat, Bitmap,
+    SequentialScene, Viewport,
   },
   unstable::raster::write_animation,
-  write_animated_gif, write_animated_png, write_animated_webp,
 };
 
 use crate::{
@@ -30,7 +25,7 @@ use crate::{
     sheet::{MAX_SHEET_COUNT, MIN_SHEET_COUNT, render_contact_sheet},
     timeline::{AnimationJob, TimelineWindow, inspect_timeline},
   },
-  input::{OutputArgs, UsageError},
+  input::{OutputArgs, StagedOutput, UsageError},
   logger::{Logger, print},
   product::{Loaded, report_written},
 };
@@ -201,23 +196,6 @@ pub(crate) fn format_animation_detail(size: Option<(u32, u32)>, window: Timeline
   }
 }
 
-/// Validates that the parent directory of `output` exists before starting a multi-frame render.
-pub(crate) fn check_output_parent(output: &Path) -> Result<(), Box<dyn Error>> {
-  if let Some(parent) = output.parent().filter(|p| !p.as_os_str().is_empty())
-    && !parent.exists()
-  {
-    return Err(
-      format!(
-        "{}: the directory {} does not exist. Create it before writing there.",
-        output.display(),
-        parent.display()
-      )
-      .into(),
-    );
-  }
-  Ok(())
-}
-
 /// Renders an animated image (`gif`, `apng`, `webp`) or `ffmpeg`-backed video (`mp4`, `webm`,
 /// `mov`).
 pub(crate) fn render_animation_output(
@@ -267,15 +245,8 @@ pub(crate) fn render_animation_output(
   let (size, written_bytes) = match format {
     AnimationOutput::Builtin(builtin_kind) => {
       let builtin = builtin_kind.into_animation_format(options.quality);
-      if window.start_ms == 0 {
-        let written = encode_builtin_streaming(&job, builtin, output, deny_warnings)?;
-        (written.size, Some(written.bytes))
-      } else {
-        let encoded = encode_builtin_range(&job, builtin_kind, options.quality, &mut progress)?;
-        Logger::deny_warnings(deny_warnings)?;
-        output.write(&encoded.bytes, false, false)?;
-        (encoded.size, Some(encoded.bytes.len()))
-      }
+      let written = encode_builtin_streaming(&job, builtin, output, deny_warnings)?;
+      (written.size, Some(written.bytes))
     }
     AnimationOutput::Video(video) => {
       let result = encode_video(&job, video, output, deny_warnings, &mut progress)?;
@@ -381,8 +352,8 @@ struct WrittenAnimation {
   bytes: usize,
 }
 
-/// Streams a `start_ms == 0` animation through `takumi::write_animation` directly into the output
-/// file or stdout (buffering only when `--deny-warnings` requires checking warnings before writing).
+/// Streams any built-in animation (with or without `--from`) through `takumi::write_animation`
+/// into an exclusively owned staged file (or stdout).
 fn encode_builtin_streaming(
   job: &AnimationJob<'_>,
   format: AnimationFormat,
@@ -391,27 +362,28 @@ fn encode_builtin_streaming(
 ) -> Result<WrittenAnimation, Box<dyn Error>> {
   let duration_ms = u32::try_from(job.window.duration_ms)
     .map_err(|_| UsageError("the animation duration exceeds the encoder limit.".into()))?;
-  let render_options = job
+  let mut render_options = job
     .document
     .render_options(job.viewport, job.fonts, job.images.clone());
+  render_options.time_ms = job.window.start_ms;
   let warnings = render_options.warnings.clone();
   let scene = SequentialScene::builder()
     .duration_ms(duration_ms)
     .options(render_options)
     .build();
 
-  if deny_warnings {
-    let mut bytes = Vec::new();
-    write_animation(&[scene], job.window.fps, format, &mut bytes, &warnings)?;
-    print(&warnings);
-    Logger::deny_warnings(true)?;
-    let size = probe_header_dimensions(&bytes);
-    let len = bytes.len();
-    output.write(&bytes, false, false)?;
-    return Ok(WrittenAnimation { size, bytes: len });
-  }
-
   if output.is_stdout() {
+    if deny_warnings {
+      let mut bytes = Vec::new();
+      write_animation(&[scene], job.window.fps, format, &mut bytes, &warnings)?;
+      print(&warnings);
+      Logger::deny_warnings(true)?;
+      let size = probe_header_dimensions(&bytes);
+      let len = bytes.len();
+      output.write(&bytes, false, false)?;
+      return Ok(WrittenAnimation { size, bytes: len });
+    }
+
     let stdout = io::stdout();
     if stdout.is_terminal() {
       return Err(
@@ -436,69 +408,16 @@ fn encode_builtin_streaming(
     return Err(UsageError("the command needs `-o` to write its output.".into()).into());
   };
 
-  check_output_parent(path)?;
-  let file = File::create(path).map_err(|error| format!("{}: {error}", path.display()))?;
-  let mut writer = CountingWriter::new(BufWriter::new(file));
-  write_animation(&[scene], job.window.fps, format, &mut writer, &warnings)?;
-  writer.flush()?;
+  let mut staged = StagedOutput::create(path)?;
+  let file = staged.take_file()?;
+  let (size, bytes) = {
+    let mut writer = CountingWriter::new(BufWriter::new(file));
+    write_animation(&[scene], job.window.fps, format, &mut writer, &warnings)?;
+    writer.flush()?;
+    (writer.dimensions(), writer.bytes)
+  };
   print(&warnings);
-  Ok(WrittenAnimation {
-    size: writer.dimensions(),
-    bytes: writer.bytes,
-  })
-}
-
-struct EncodedRange {
-  bytes: Vec<u8>,
-  size: Option<(u32, u32)>,
-}
-
-/// Renders a sliced (`--from > 0`) built-in animation through the parallel deduplicating pipeline.
-fn encode_builtin_range(
-  job: &AnimationJob<'_>,
-  kind: BuiltinAnimationFormat,
-  quality: Option<u8>,
-  progress: &mut Progress,
-) -> Result<EncodedRange, Box<dyn Error>> {
-  let mut frames = Vec::with_capacity(job.window.frame_count as usize);
-  let mut size = None;
-
-  let stats = job.stream_frames(None, Ok, |index, duration_ms, bitmap, _drawn| {
-    if size.is_none() {
-      size = Some((bitmap.width(), bitmap.height()));
-    }
-    let owned = match Arc::try_unwrap(bitmap) {
-      Ok(bitmap) => bitmap,
-      Err(shared) => (*shared).clone(),
-    };
-    frames.push(AnimationFrame::new(owned, duration_ms));
-    progress.update(index + 1, job.window.frame_count);
-    Ok(())
-  })?;
-
-  log::info!(
-    target: "takumi::animation",
-    "rendered {} frames ({} drawn)",
-    job.window.frame_count,
-    stats.drawn_frames
-  );
-
-  let mut bytes = Vec::new();
-  match kind {
-    BuiltinAnimationFormat::Gif => {
-      write_animated_gif(
-        Cow::Owned(frames),
-        &mut bytes,
-        AnimatedGifOptions::default(),
-      )?;
-    }
-    BuiltinAnimationFormat::Apng => {
-      write_animated_png(&frames, &mut bytes, AnimatedPngOptions::default())?;
-    }
-    BuiltinAnimationFormat::Webp => {
-      write_animated_webp(Cow::Owned(frames), &mut bytes, webp_options(quality))?;
-    }
-  }
-
-  Ok(EncodedRange { bytes, size })
+  Logger::deny_warnings(deny_warnings)?;
+  staged.commit()?;
+  Ok(WrittenAnimation { size, bytes })
 }

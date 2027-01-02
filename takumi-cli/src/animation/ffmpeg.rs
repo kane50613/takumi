@@ -18,8 +18,8 @@ use std::{
 use takumi::prelude::Bitmap;
 
 use crate::{
-  animation::{Progress, check_output_parent, timeline::AnimationJob},
-  input::{OutputArgs, UsageError},
+  animation::{Progress, timeline::AnimationJob},
+  input::{OutputArgs, StagedOutput, UsageError},
   logger::Logger,
 };
 
@@ -31,6 +31,19 @@ const RAW_INPUT_PREFIX: &[&str] = &[
   "-f",
   "rawvideo",
   "-pixel_format",
+];
+
+const YUV420P_INPUT_TAGS: &[&str] = &[
+  "-color_range",
+  "tv",
+  "-colorspace",
+  "bt709",
+  "-color_primaries",
+  "bt709",
+  "-color_trc",
+  "bt709",
+  "-chroma_sample_location",
+  "left",
 ];
 
 const H264_CODEC: &[&str] = &[
@@ -121,6 +134,15 @@ impl VideoFormat {
       Self::Mov => "mov",
     }
   }
+
+  /// Explicit `ffmpeg` `-f` muxer name so `--format` works regardless of the filename extension.
+  pub(crate) const fn muxer(self) -> &'static str {
+    match self {
+      Self::Mp4 => "mp4",
+      Self::Webm => "webm",
+      Self::Mov => "mov",
+    }
+  }
 }
 
 /// Dimensions and final file size returned after encoding a video.
@@ -128,6 +150,11 @@ pub(crate) struct VideoResult {
   pub(crate) width: u32,
   pub(crate) height: u32,
   pub(crate) bytes: Option<usize>,
+}
+
+enum PipedFrame {
+  Rgba(Bitmap),
+  Yuv(Vec<u8>),
 }
 
 /// Searches `PATH` for an executable `ffmpeg` binary.
@@ -177,19 +204,50 @@ pub(crate) fn is_opaque(bitmap: &Bitmap) -> bool {
       .all(|&pixel| pixel[3] == 0xFF)
 }
 
-/// Builds a temporary path beside `output` (`promo.partial.mp4`) so `ffmpeg` keeps the container
-/// extension without clobbering an existing file before encoding succeeds.
-pub(crate) fn partial_output_path(output: &Path) -> PathBuf {
-  let stem = output
-    .file_stem()
-    .unwrap_or_else(|| std::ffi::OsStr::new("video"));
-  let mut name = stem.to_os_string();
-  name.push(".partial");
-  if let Some(ext) = output.extension() {
-    name.push(".");
-    name.push(ext);
+/// Converts sRGB RGBA pixels to planar `yuv420p` (BT.709 limited range, 2x2 box chroma, left
+/// siting), padding odd dimensions with black pixels.
+pub(crate) fn rgba_to_yuv420p_bt709(bitmap: &Bitmap) -> Vec<u8> {
+  let (w, h) = (bitmap.width() as usize, bitmap.height() as usize);
+  let (ew, eh, stride) = (w + (w & 1), h + (h & 1), w * 4);
+  let (y_len, uv_w, uv_len) = (ew * eh, ew / 2, (ew / 2) * (eh / 2));
+  let mut out = vec![16_u8; y_len + uv_len * 2];
+  let (y_plane, uv) = out.split_at_mut(y_len);
+  let (u_plane, v_plane) = uv.split_at_mut(uv_len);
+  let (src, zero_row) = (bitmap.as_raw(), (h & 1 == 1).then(|| vec![0_u8; stride]));
+  let rgb = |s: &[u8]| [s[0] as i32, s[1] as i32, s[2] as i32];
+  let block = |p: [[i32; 3]; 4], yt: &mut [u8; 2], yb: &mut [u8; 2], u: &mut u8, v: &mut u8| {
+    let y = |c: [i32; 3]| {
+      (((11_966 * c[0] + 40_255 * c[1] + 4_064 * c[2] + 32_768) >> 16) + 16).clamp(16, 235) as u8
+    };
+    (*yt, *yb) = ([y(p[0]), y(p[1])], [y(p[2]), y(p[3])]);
+    let sr = p[0][0] + p[1][0] + p[2][0] + p[3][0];
+    let sg = p[0][1] + p[1][1] + p[2][1] + p[3][1];
+    let sb = p[0][2] + p[1][2] + p[2][2] + p[3][2];
+    *u = (((-6_596 * sr - 22_189 * sg + 28_785 * sb + 131_072) >> 18) + 128).clamp(16, 240) as u8;
+    *v = (((28_785 * sr - 26_146 * sg - 2_639 * sb + 131_072) >> 18) + 128).clamp(16, 240) as u8;
+  };
+  for cy in 0..(eh / 2) {
+    let y0 = cy * 2;
+    let r0 = &src[y0 * stride..(y0 + 1) * stride];
+    let r1 = if y0 + 1 < h {
+      &src[(y0 + 1) * stride..(y0 + 2) * stride]
+    } else {
+      zero_row.as_deref().unwrap_or(&[])
+    };
+    let (yo0, yo1) = y_plane[y0 * ew..(y0 + 2) * ew].split_at_mut(ew);
+    let (uo, vo) = (&mut u_plane[cy * uv_w..], &mut v_plane[cy * uv_w..]);
+    let ((c0, rem0), (c1, rem1)) = (r0.as_chunks::<8>(), r1.as_chunks::<8>());
+    let (yt, yb) = (yo0.as_chunks_mut::<2>().0, yo1.as_chunks_mut::<2>().0);
+    for (cx, (a, b)) in c0.iter().zip(c1).enumerate() {
+      let p = [rgb(a), rgb(&a[4..]), rgb(b), rgb(&b[4..])];
+      block(p, &mut yt[cx], &mut yb[cx], &mut uo[cx], &mut vo[cx]);
+    }
+    if !rem0.is_empty() {
+      let (cx, p) = (w / 2, [rgb(rem0), [0; 3], rgb(rem1), [0; 3]]);
+      block(p, &mut yt[cx], &mut yb[cx], &mut uo[cx], &mut vo[cx]);
+    }
   }
-  output.with_file_name(name)
+  out
 }
 
 /// Prefixes `path` with `file:` so `ffmpeg` never parses colons as protocols or leading dashes as
@@ -200,8 +258,7 @@ fn ffmpeg_file_arg(path: &Path) -> OsString {
   arg
 }
 
-/// Builds the `ffmpeg` command line and any warnings for piping `width` × `height` RGBA frames at
-/// `fps` into `output`.
+/// Builds the `ffmpeg` command line and any warnings for piping frames at `fps` into `output`.
 pub(crate) fn build_ffmpeg_args(
   format: VideoFormat,
   width: u32,
@@ -211,43 +268,17 @@ pub(crate) fn build_ffmpeg_args(
   output: &Path,
 ) -> (Vec<OsString>, Vec<String>) {
   let mut warnings = Vec::new();
-  let mut args: Vec<OsString> = Vec::with_capacity(36);
-  let size = format!("{width}x{height}");
-  let rate = fps.to_string();
-
-  args.extend(RAW_INPUT_PREFIX.iter().map(OsString::from));
-  args.extend(
-    [
-      "rgba",
-      "-video_size",
-      &size,
-      "-framerate",
-      &rate,
-      "-i",
-      "pipe:0",
-    ]
-    .iter()
-    .map(OsString::from),
-  );
-
+  let pipe_yuv420p = matches!(format, VideoFormat::Mp4) || !has_alpha;
   let needs_even = !matches!((format, has_alpha), (VideoFormat::Mov, true));
-  let is_odd = !width.is_multiple_of(2) || !height.is_multiple_of(2);
-  let pad_filter = if needs_even && is_odd {
-    let (even_w, even_h) = (width + (width % 2), height + (height % 2));
+  let (even_w, even_h) = (width + (width % 2), height + (height % 2));
+  let is_odd = even_w != width || even_h != height;
+
+  if needs_even && is_odd {
     warnings.push(format!(
       "`.{}` requires even dimensions; padded {width}x{height} to {even_w}x{even_h}.",
       format.extension()
     ));
-    let color = if has_alpha && matches!(format, VideoFormat::Webm) {
-      "0x00000000"
-    } else {
-      "black"
-    };
-    Some(format!("pad={even_w}:{even_h}:0:0:color={color}"))
-  } else {
-    None
-  };
-
+  }
   if has_alpha && matches!(format, VideoFormat::Mp4) {
     warnings.push(
       "the page has transparency, which `.mp4` (H.264 yuv420p) cannot store; use `.mov` or `.webm` to keep alpha."
@@ -255,24 +286,50 @@ pub(crate) fn build_ffmpeg_args(
     );
   }
 
-  let (codec_args, scale_target) = match (format, has_alpha) {
+  let (in_fmt, in_w, in_h) = if pipe_yuv420p {
+    ("yuv420p", even_w, even_h)
+  } else {
+    ("rgba", width, height)
+  };
+  let size = format!("{in_w}x{in_h}");
+  let rate = fps.to_string();
+
+  let mut args: Vec<OsString> = Vec::with_capacity(42);
+  args.extend(RAW_INPUT_PREFIX.iter().map(OsString::from));
+  args.extend(
+    [in_fmt, "-video_size", &size, "-framerate", &rate]
+      .iter()
+      .map(OsString::from),
+  );
+  if pipe_yuv420p {
+    args.extend(YUV420P_INPUT_TAGS.iter().map(OsString::from));
+  }
+  args.extend(["-i", "pipe:0"].iter().map(OsString::from));
+
+  let (codec_args, alpha_pix_fmt) = match (format, has_alpha) {
     (VideoFormat::Mov, true) => (PRORES_4444_CODEC, "yuva444p10le"),
     (VideoFormat::Webm, true) => (VP9_ALPHA_CODEC, "yuva420p"),
     (VideoFormat::Webm, false) => (VP9_OPAQUE_CODEC, "yuv420p"),
     (VideoFormat::Mp4, _) | (VideoFormat::Mov, false) => (H264_CODEC, "yuv420p"),
   };
 
-  // Convert sRGB RGBA to BT.709 limited-range YUV explicitly; swscale defaults to BT.601.
-  let color_scale =
-    format!("scale=in_range=full:out_color_matrix=bt709:out_range=tv,format={scale_target}");
-  let vf = match pad_filter {
-    Some(pad) => format!("{pad},{color_scale}"),
-    None => color_scale,
-  };
-  args.push(OsString::from("-vf"));
-  args.push(OsString::from(vf));
+  if !pipe_yuv420p {
+    // Convert transparent sRGB RGBA to BT.709 limited-range YUVA explicitly; swscale defaults to BT.601.
+    let color_scale =
+      format!("scale=in_range=full:out_color_matrix=bt709:out_range=tv,format={alpha_pix_fmt}");
+    let vf = if needs_even && is_odd {
+      format!("pad={even_w}:{even_h}:0:0:color=0x00000000,{color_scale}")
+    } else {
+      color_scale
+    };
+    args.push(OsString::from("-vf"));
+    args.push(OsString::from(vf));
+  }
+
   args.extend(codec_args.iter().map(OsString::from));
   args.extend(BT709_TAGS.iter().map(OsString::from));
+  args.push(OsString::from("-f"));
+  args.push(OsString::from(format.muxer()));
   args.push(ffmpeg_file_arg(output));
   (args, warnings)
 }
@@ -299,17 +356,23 @@ pub(crate) fn encode_video(
   let out_path = output
     .file_path()
     .ok_or_else(|| UsageError("the command needs `-o` to write its output.".into()))?;
-  check_output_parent(out_path)?;
   let ffmpeg_bin = find_ffmpeg()?;
+  let mut staged = StagedOutput::create(out_path)?;
 
-  let frame0 = Arc::new(job.render_frame(job.window.frame_time_ms(0))?);
+  let frame0 = job.render_frame(job.window.frame_time_ms(0))?;
   let width = frame0.width();
   let height = frame0.height();
   let has_alpha = !is_opaque(&frame0);
-  let partial = partial_output_path(out_path);
+  let pipe_yuv420p = matches!(format, VideoFormat::Mp4) || !has_alpha;
+  let first_piped = Arc::new(if pipe_yuv420p {
+    PipedFrame::Yuv(rgba_to_yuv420p_bt709(&frame0))
+  } else {
+    PipedFrame::Rgba(frame0)
+  });
+  let temp_path = staged.release_for_external_writer().to_path_buf();
 
   let (args, warnings) =
-    build_ffmpeg_args(format, width, height, job.window.fps, has_alpha, &partial);
+    build_ffmpeg_args(format, width, height, job.window.fps, has_alpha, &temp_path);
   for warning in warnings {
     log::warn!(target: "takumi::animation", "{warning}");
   }
@@ -353,7 +416,7 @@ pub(crate) fn encode_video(
 
   let warned_late_alpha = AtomicBool::new(false);
   let stream_result = job.stream_frames(
-    Some(frame0),
+    Some(first_piped),
     |bitmap| {
       if bitmap.width() != width || bitmap.height() != height {
         return Err(format!(
@@ -372,11 +435,19 @@ pub(crate) fn encode_video(
           "transparency appeared after the first frame; use `.webm` or `.mov` with a transparent frame 0 (or `--from` at a transparent moment) to keep alpha."
         );
       }
-      Ok(bitmap)
+      Ok(if pipe_yuv420p {
+        PipedFrame::Yuv(rgba_to_yuv420p_bt709(&bitmap))
+      } else {
+        PipedFrame::Rgba(bitmap)
+      })
     },
-    |index, _duration_ms, bitmap, _drawn| {
+    |index, _duration_ms, frame, _drawn| {
+      let bytes = match frame.as_ref() {
+        PipedFrame::Rgba(bitmap) => bitmap.as_raw(),
+        PipedFrame::Yuv(bytes) => bytes.as_slice(),
+      };
       stdin
-        .write_all(bitmap.as_raw())
+        .write_all(bytes)
         .map_err(|error| format!("writing frame {index} to ffmpeg failed: {error}"))?;
       progress.update(index + 1, job.window.frame_count);
       Ok(())
@@ -389,41 +460,33 @@ pub(crate) fn encode_video(
     .map_err(|error| format!("waiting for ffmpeg failed: {error}"))?;
   let stderr_text = stderr_reader.join().unwrap_or_default();
 
-  let finalize = || -> Result<(), Box<dyn Error>> {
-    match stream_result {
-      Ok(stats) => {
-        log::info!(
-          target: "takumi::animation",
-          "piped {} frames ({} drawn) to ffmpeg",
-          job.window.frame_count,
-          stats.drawn_frames
-        );
-      }
-      Err(error) => {
-        if !stderr_text.trim().is_empty() {
-          return Err(format!("{error}\nffmpeg: {}", stderr_text.trim()).into());
-        }
-        return Err(error);
-      }
+  match stream_result {
+    Ok(stats) => {
+      log::info!(
+        target: "takumi::animation",
+        "piped {} frames ({} drawn) to ffmpeg",
+        job.window.frame_count,
+        stats.drawn_frames
+      );
     }
-
-    if !status.success() {
-      let detail = stderr_text.trim();
-      if detail.is_empty() {
-        return Err(format!("ffmpeg exited with status {status}.").into());
+    Err(error) => {
+      if !stderr_text.trim().is_empty() {
+        return Err(format!("{error}\nffmpeg: {}", stderr_text.trim()).into());
       }
-      return Err(format!("ffmpeg failed ({status}): {detail}").into());
+      return Err(error);
     }
-
-    Logger::deny_warnings(deny_warnings)?;
-    fs::rename(&partial, out_path).map_err(|error| format!("{}: {error}", out_path.display()))?;
-    Ok(())
-  };
-
-  if let Err(error) = finalize() {
-    let _ = fs::remove_file(&partial);
-    return Err(error);
   }
+
+  if !status.success() {
+    let detail = stderr_text.trim();
+    if detail.is_empty() {
+      return Err(format!("ffmpeg exited with status {status}.").into());
+    }
+    return Err(format!("ffmpeg failed ({status}): {detail}").into());
+  }
+
+  Logger::deny_warnings(deny_warnings)?;
+  staged.commit()?;
 
   let bytes = fs::metadata(out_path).ok().map(|meta| meta.len() as usize);
   Ok(VideoResult {
@@ -457,25 +520,37 @@ mod tests {
     let list = arg_strings(&args);
     assert!(list.contains(&"libx264".to_owned()));
     assert!(list.contains(&"yuv420p".to_owned()));
+    assert!(list.contains(&"1202x632".to_owned()));
     assert!(list.contains(&"+faststart".to_owned()));
     assert!(list.contains(&"bt709".to_owned()));
-    assert_eq!(list.last().map(String::as_str), Some("file:-odd:name.mp4"));
-    let vf_idx = list.iter().position(|x| x == "-vf").unwrap();
-    assert!(list[vf_idx + 1].contains("pad=1202:632:0:0:color=black"));
-    assert!(list[vf_idx + 1].contains("out_color_matrix=bt709"));
+    assert!(list.contains(&"left".to_owned()));
+    assert!(!list.contains(&"-vf".to_owned()));
+    assert_eq!(
+      &list[list.len() - 3..],
+      &[
+        "-f".to_owned(),
+        "mp4".to_owned(),
+        "file:-odd:name.mp4".to_owned()
+      ]
+    );
     assert_eq!(warnings.len(), 1);
   }
 
   #[test]
-  fn partial_output_path_stays_beside_target_with_same_extension() {
-    assert_eq!(
-      partial_output_path(Path::new("dir/promo.mp4")),
-      PathBuf::from("dir/promo.partial.mp4")
-    );
-    assert_eq!(
-      partial_output_path(Path::new("clip")),
-      PathBuf::from("clip.partial")
-    );
+  fn rgba_to_yuv420p_bt709_maps_endpoints_and_pads_odd_dimensions() {
+    let solid = |r: u8, g: u8, b: u8| {
+      rgba_to_yuv420p_bt709(&Bitmap::from_raw(2, 2, [r, g, b, 255].repeat(4)).unwrap())
+    };
+    assert_eq!(solid(0, 0, 0), vec![16, 16, 16, 16, 128, 128]);
+    assert_eq!(solid(255, 255, 255), vec![235, 235, 235, 235, 128, 128]);
+    assert_eq!(solid(255, 0, 0), vec![63, 63, 63, 63, 102, 240]);
+    assert_eq!(solid(0, 255, 0), vec![173, 173, 173, 173, 42, 26]);
+    assert_eq!(solid(0, 0, 255), vec![32, 32, 32, 32, 240, 118]);
+
+    let odd =
+      rgba_to_yuv420p_bt709(&Bitmap::from_raw(3, 3, [255, 255, 255, 255].repeat(9)).unwrap());
+    assert_eq!(odd.len(), 24);
+    assert_eq!((odd[3], odd[12]), (16, 16));
   }
 
   #[test]
@@ -486,6 +561,10 @@ mod tests {
     assert!(mov.contains(&"prores_ks".to_owned()));
     assert!(mov.contains(&"4444".to_owned()));
     assert!(mov.contains(&"yuva444p10le".to_owned()));
+    assert_eq!(
+      &mov[mov.len() - 3..],
+      &["-f".to_owned(), "mov".to_owned(), "file:out.mov".to_owned()]
+    );
     assert!(mov_warnings.is_empty());
 
     let (webm_args, webm_warnings) = build_ffmpeg_args(
@@ -500,6 +579,14 @@ mod tests {
     assert!(webm.contains(&"libvpx-vp9".to_owned()));
     assert!(webm.contains(&"yuva420p".to_owned()));
     assert!(webm.contains(&"-auto-alt-ref".to_owned()));
+    assert_eq!(
+      &webm[webm.len() - 3..],
+      &[
+        "-f".to_owned(),
+        "webm".to_owned(),
+        "file:out.webm".to_owned()
+      ]
+    );
     assert!(webm_warnings.is_empty());
   }
 
