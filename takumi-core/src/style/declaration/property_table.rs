@@ -323,7 +323,7 @@ define_style! {
       outline_width: LineWidth where non_negative = true,
       rotate: Option<Angle>,
       row_gap: Gap where alias = "grid_row_gap",
-      scale: Option<SpacePair<PercentageNumber>>,
+      scale: Option<SpacePair<PercentageNumber>> where parse = parse_scale_property,
       text_box_trim: TextBoxTrim,
       text_decoration_color: ColorInput,
       text_decoration_inset: TextDecorationInset,
