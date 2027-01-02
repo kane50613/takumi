@@ -18,7 +18,9 @@ use crate::{
 };
 
 pub(super) const LIST_ITEM: &str = "list-item";
+#[cfg(feature = "fragmentation")]
 const PAGE_COUNTER: &str = "page";
+#[cfg(feature = "fragmentation")]
 pub(crate) const PAGES_COUNTER: &str = "pages";
 
 /// Blink's `CountersAttachmentContext::Type`, as a bit mask.
@@ -237,11 +239,12 @@ struct CounterEntry {
   /// innermost scope can be read, but not changed or removed.
   scope: usize,
   /// Whether a page box or a page-margin box made it, which Blink tells by the box having no node.
+  #[cfg(feature = "fragmentation")]
   is_page: bool,
 }
 
 /// A box of the page context, which Blink's counters treat apart from the document's.
-#[cfg_attr(not(feature = "fragmentation"), expect(dead_code))]
+#[cfg(feature = "fragmentation")]
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub(super) enum PageObject {
   /// The page box, which counts the `page` counter.
@@ -252,7 +255,10 @@ pub(super) enum PageObject {
 
 /// Each name's counters from the outermost in, `None` marking where a page context box hides the
 /// ones before it.
+#[cfg(feature = "fragmentation")]
 type CounterStack = Vec<Option<CounterEntry>>;
+#[cfg(not(feature = "fragmentation"))]
+type CounterStack = Vec<CounterEntry>;
 
 /// The counters in scope while a render tree is built, and the boxes entered but not yet left.
 #[derive(Default, Clone)]
@@ -265,8 +271,10 @@ pub(super) struct CountersAttachmentContext {
   path: Vec<ObjectId>,
   next_object: ObjectId,
   /// The page context box entered last, while it is being entered or left.
+  #[cfg(feature = "fragmentation")]
   page_object: Option<PageObject>,
   /// What `counter(pages)` reads in a page-margin box: the document's page count.
+  #[cfg(feature = "fragmentation")]
   pub(super) page_count: Option<i32>,
 }
 
@@ -372,6 +380,7 @@ impl CountersAttachmentContext {
 
     // By default, @page boxes keep track of the page number: with no directive for `page`, it
     // goes up by one. <https://drafts.csswg.org/css-page-3/#page-based-counters>
+    #[cfg(feature = "fragmentation")]
     if self.page_object == Some(PageObject::PageBox)
       && let Some(id) = self.implicit_counter(&directives, PAGE_COUNTER)
     {
@@ -408,6 +417,7 @@ impl CountersAttachmentContext {
 
     let directives = self.directives(style);
     for &CounterStep { name, kind, .. } in directives.iter() {
+      #[cfg(feature = "fragmentation")]
       if let Some(object) = self.page_object {
         self.unobscure_page_counter_if_needed(name, kind, object);
       }
@@ -431,6 +441,7 @@ impl CountersAttachmentContext {
   /// The values `counter()`, when `only_last` is set, or `counters()` reads for `counter_name` in
   /// the box entered last, the innermost first.
   pub(super) fn get_counter_values(&mut self, counter_name: &str, only_last: bool) -> Vec<i32> {
+    #[cfg(feature = "fragmentation")]
     if counter_name == PAGES_COUNTER
       && let Some(page_count) = self.page_count
     {
@@ -443,33 +454,42 @@ impl CountersAttachmentContext {
     self.remove_stale_counters(id);
     let counter_stack = &self.stacks[id];
     let mut result = Vec::new();
-    // Counters changed within a page or page margin context obscure all counters of the same
-    // name within the document.
-    let mut is_page_counter = false;
+    #[cfg(feature = "fragmentation")]
+    {
+      // Counters changed within a page or page margin context obscure all counters of the same
+      // name within the document.
+      let mut is_page_counter = false;
+      let mut scope = None;
 
-    let mut scope = None;
+      for entry in counter_stack.iter().rev() {
+        // counter() and counters() can cross style containment boundaries.
+        let Some(entry) = entry else {
+          if is_page_counter {
+            break;
+          }
 
-    for entry in counter_stack.iter().rev() {
-      // counter() and counters() can cross style containment boundaries.
-      let Some(entry) = entry else {
-        if is_page_counter {
+          continue;
+        };
+
+        if is_page_counter && scope != Some(entry.scope) {
+          break;
+        }
+        scope = Some(entry.scope);
+
+        result.push(entry.value);
+        if only_last {
           break;
         }
 
-        continue;
-      };
-
-      if is_page_counter && scope != Some(entry.scope) {
-        break;
+        is_page_counter |= entry.is_page;
       }
-      scope = Some(entry.scope);
-
+    }
+    #[cfg(not(feature = "fragmentation"))]
+    for entry in counter_stack.iter().rev() {
       result.push(entry.value);
       if only_last {
         break;
       }
-
-      is_page_counter |= entry.is_page;
     }
 
     if result.is_empty() {
@@ -509,6 +529,7 @@ impl CountersAttachmentContext {
     self.remove_stale_counters(counter_name);
 
     // Counters in page boxes and page margin boxes may be special.
+    #[cfg(feature = "fragmentation")]
     if let Some(object) = self.page_object
       && self.obscure_page_counter_if_needed(counter_name, counter_type, value_argument, object)
     {
@@ -530,6 +551,7 @@ impl CountersAttachmentContext {
   /// page-margin context, hides the counters of the name outside it behind a boundary. An
   /// increment in a page context does not, so a counter can run across pages
   /// (<https://github.com/w3c/csswg-drafts/issues/4759>).
+  #[cfg(feature = "fragmentation")]
   fn obscure_page_counter_if_needed(
     &mut self,
     counter_name: usize,
@@ -567,6 +589,7 @@ impl CountersAttachmentContext {
 
   /// Blink's `UnobscurePageCounterIfNeeded`: pops what [`Self::obscure_page_counter_if_needed`]
   /// pushed, down to its boundary.
+  #[cfg(feature = "fragmentation")]
   fn unobscure_page_counter_if_needed(
     &mut self,
     counter_name: usize,
@@ -597,19 +620,31 @@ impl CountersAttachmentContext {
       parent: self.current_parent(),
       value,
       scope: self.scopes.len(),
+      #[cfg(feature = "fragmentation")]
       is_page: self.page_object.is_some(),
     };
 
     let counter_stack = &mut self.stacks[counter_name];
-    counter_stack.pop_if(|last| {
-      last.is_some_and(|last| last.parent == new_entry.parent && last.scope == new_entry.scope)
-    });
-
-    self.push_counter(counter_name, [Some(new_entry)]);
+    #[cfg(feature = "fragmentation")]
+    {
+      counter_stack.pop_if(|last| {
+        last.is_some_and(|last| last.parent == new_entry.parent && last.scope == new_entry.scope)
+      });
+      self.push_counter(counter_name, [Some(new_entry)]);
+    }
+    #[cfg(not(feature = "fragmentation"))]
+    {
+      counter_stack.pop_if(|last| last.parent == new_entry.parent && last.scope == new_entry.scope);
+      if let Some(scope) = self.scopes.last_mut() {
+        scope.push(counter_name);
+      }
+      self.stacks[counter_name].push(new_entry);
+    }
   }
 
   /// Pushes `entries` onto the stack of `counter_name`, and records the name in the innermost
   /// style containment scope.
+  #[cfg(feature = "fragmentation")]
   fn push_counter<const N: usize>(
     &mut self,
     counter_name: usize,
@@ -625,16 +660,21 @@ impl CountersAttachmentContext {
   /// builder has left their scope.
   fn remove_stale_counters(&mut self, counter_name: usize) {
     let counter_stack = &self.stacks[counter_name];
+    let is_stale = |entry: &CounterEntry| {
+      entry.scope == self.scopes.len()
+        && entry.parent.is_some_and(|parent| !self.is_ancestor(parent))
+    };
+    #[cfg(feature = "fragmentation")]
     let stale = counter_stack
       .iter()
       .rev()
-      .take_while(|entry| {
-        // A style containment boundary stops the removal.
-        entry.is_some_and(|entry| {
-          entry.scope == self.scopes.len()
-            && entry.parent.is_some_and(|parent| !self.is_ancestor(parent))
-        })
-      })
+      .take_while(|entry| entry.as_ref().is_some_and(is_stale))
+      .count();
+    #[cfg(not(feature = "fragmentation"))]
+    let stale = counter_stack
+      .iter()
+      .rev()
+      .take_while(|entry| is_stale(entry))
       .count();
 
     let counter_stack = &mut self.stacks[counter_name];
@@ -649,7 +689,12 @@ impl CountersAttachmentContext {
     let current_parent = self.current_parent();
     let counter_stack = &self.stacks[counter_name];
     // Don't remove the last on stack counter or style containment boundary.
+    #[cfg(feature = "fragmentation")]
     let [.., Some(previous_entry), Some(last_entry)] = counter_stack.as_slice() else {
+      return;
+    };
+    #[cfg(not(feature = "fragmentation"))]
+    let [.., previous_entry, last_entry] = counter_stack.as_slice() else {
       return;
     };
 
@@ -673,12 +718,20 @@ impl CountersAttachmentContext {
 
     let scope = self.scopes.len();
 
+    #[cfg(feature = "fragmentation")]
     match self.stacks[counter_name].last_mut() {
       // Otherwise take the value of last counter on stack and update it.
       Some(Some(current)) if current.scope == scope => {
         current.value = calculate_counter_value(counter_type, counter_value, current.value);
       }
       // No counter of the name, or a style containment boundary last on the stack.
+      _ => self.create_counter(counter_name, default_counter_value),
+    }
+    #[cfg(not(feature = "fragmentation"))]
+    match self.stacks[counter_name].last_mut() {
+      Some(current) if current.scope == scope => {
+        current.value = calculate_counter_value(counter_type, counter_value, current.value);
+      }
       _ => self.create_counter(counter_name, default_counter_value),
     }
   }
@@ -694,10 +747,13 @@ impl CountersAttachmentContext {
 
     for counter_name in self.scopes.pop().unwrap_or_default() {
       let counter_stack = &mut self.stacks[counter_name];
+      #[cfg(feature = "fragmentation")]
       while counter_stack
         .pop_if(|last| last.is_some_and(|last| last.scope == scope))
         .is_some()
       {}
+      #[cfg(not(feature = "fragmentation"))]
+      while counter_stack.pop_if(|last| last.scope == scope).is_some() {}
     }
   }
 
