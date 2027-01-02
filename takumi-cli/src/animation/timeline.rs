@@ -291,9 +291,9 @@ pub(crate) fn inspect_timeline(
         AnimationSpan::Infinite {
           start_ms,
           cycle_ms,
-          zero_delay,
+          aligned,
         } => {
-          if zero_delay && cycle_ms > 0 {
+          if aligned && cycle_ms > 0 {
             summary.infinite_cycles_ms.push(cycle_ms);
           }
           let period = start_ms.saturating_add(cycle_ms).min(u64::from(u32::MAX));

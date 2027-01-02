@@ -310,8 +310,9 @@ pub enum AnimationSpan {
     start_ms: u64,
     /// Length of one full cycle in milliseconds (doubled for `alternate`/`alternate-reverse`).
     cycle_ms: u64,
-    /// Whether the animation has zero delay so cycle multiples align cleanly to `0ms`.
-    zero_delay: bool,
+    /// Whether every cycle starts on a whole multiple of `cycle_ms`: no delay, and no fraction
+    /// lost in `cycle_ms`.
+    aligned: bool,
   },
 }
 
@@ -417,13 +418,12 @@ impl AnimationTiming {
         AnimationDirection::Alternate | AnimationDirection::AlternateReverse => 2.0_f64,
         AnimationDirection::Normal | AnimationDirection::Reverse => 1.0_f64,
       };
-      let cycle_ms = (f64::from(self.duration_ms.max(0.0)) * multiplier)
-        .round()
-        .clamp(1.0, f64::from(u32::MAX)) as u64;
+      let exact = f64::from(self.duration_ms.max(0.0)) * multiplier;
+      let cycle_ms = exact.round().clamp(1.0, f64::from(u32::MAX)) as u64;
       return AnimationSpan::Infinite {
         start_ms,
         cycle_ms,
-        zero_delay: self.delay_ms.abs() <= f32::EPSILON,
+        aligned: self.delay_ms == 0.0 && (exact - cycle_ms as f64).abs() < 1e-3,
       };
     }
 
@@ -2175,7 +2175,7 @@ mod tests {
         AnimationSpan::Infinite {
           start_ms: 0,
           cycle_ms: 1000,
-          zero_delay: true,
+          aligned: true,
         },
       ]
     );
