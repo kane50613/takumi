@@ -204,6 +204,8 @@ pub use crate::options::{
   PageOptions, PageOverride, PageRange, PageRules, PdfDate, PdfError, PdfMetadata, PdfOptions,
   PdfStandard, Tagging, UncoveredText, XmpProperty, XmpSchema,
 };
+#[cfg(feature = "page-scenes")]
+pub use crate::page::{PageLayer, PageSceneSink, PageScenesError, render_page_scenes};
 pub use crate::rects::PageRect;
 use crate::{
   counters::substitute_counter_characters,
@@ -212,7 +214,7 @@ use crate::{
   glyph::Uncovered,
   interactive::{Interactive, PageSummary, add_link_annotations, xyz_destination},
   options::{PT_PER_PX, PageSelection},
-  page::{PageBands, PageDrawing, PagePlan, band_viewport},
+  page::{PageBands, PageDrawing, PagePlan, PdfPageSink, band_viewport},
   paint::paint_page_background,
   tree::{PreparedTree, TreeInputs, fill_root},
   window::{ContentWindow, Window},
@@ -353,9 +355,11 @@ fn write_settling(
         page_ranges: options.page_ranges.as_deref(),
       };
       let plan = PageDrawing {
-        pdf: &mut pdf,
+        sink: PdfPageSink {
+          pdf: &mut pdf,
+          state: &mut state,
+        },
         inputs: &inputs,
-        state: &mut state,
         background: options.background_color,
       }
       .render(page, bands, node, structural, settle)?;
@@ -516,6 +520,7 @@ impl SinglePage {
         ),
         translate: Point::ZERO,
         window: Window::default(),
+        background_bleed: 0.0,
         artifact: false,
       },
     );

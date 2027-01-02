@@ -269,6 +269,21 @@ impl Canvas {
     Self { origin, ..self }
   }
 
+  /// Fills the entire canvas with `color` (straight RGBA, premultiplied on write).
+  #[cfg(feature = "pages")]
+  pub(crate) fn fill_color(&mut self, color: takumi_core::style::Color) {
+    let [r, g, b, a] = color.0;
+    if a == 0 {
+      return;
+    }
+    let pixel = if a == u8::MAX {
+      [r, g, b, u8::MAX]
+    } else {
+      [mul_div_255(r, a), mul_div_255(g, a), mul_div_255(b, a), a]
+    };
+    self.image.pixels_mut().fill(pixel);
+  }
+
   /// Test-only infallible constructor, falling back to 1x1 when `size` cannot be
   /// allocated. Production code uses [`Canvas::try_new`] and surfaces the error.
   #[cfg(test)]

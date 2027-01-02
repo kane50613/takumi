@@ -10,7 +10,6 @@ use takumi_core::{
 
 use crate::{
   document::DocumentState,
-  emitter::vertical_extent,
   options::PT_PER_PX,
   paint::shape_path,
   window::{ContentWindow, LineFrame, Window},
@@ -168,7 +167,7 @@ impl PageRects<'_> {
       if let Some(shape) = node.kind.shape() {
         rect = overlap(&rect, &shape_bounds(shape)?.transformed(node.transform)?)?;
         if node.transform.only_translation()
-          && let Some((top, bottom)) = vertical_extent(shape)
+          && let Some((top, bottom)) = Window::vertical_extent(shape)
         {
           window.narrow(node.transform.y + top, node.transform.y + bottom);
         }

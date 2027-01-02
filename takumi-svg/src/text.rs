@@ -10,6 +10,7 @@ use takumi_core::{
   painter::{BoxFrame, OwnContent},
   path_data::path_data,
   resources::{font::FontError, glyph::ResolvedGlyph, image::to_data_url},
+  scene::PageWindow,
   style::Affine,
 };
 
@@ -21,6 +22,8 @@ pub(crate) fn emit_inline_content(
   content: OwnContent<'_>,
   context: &BoxStyle,
   frame: BoxFrame,
+  transform: Affine,
+  window: PageWindow,
   doc: &mut SvgDocument,
 ) -> io::Result<()> {
   let font_style = content.font_style(context);
@@ -28,8 +31,9 @@ pub(crate) fn emit_inline_content(
     return Ok(());
   };
   let painted = painted.map_err(font_error)?;
+  let keep = painted.line_filter(window, transform);
 
-  painted.paint(frame.origin, &mut DocumentDevice::new(doc));
+  painted.paint_filtered(frame.origin, keep, &mut DocumentDevice::new(doc));
   Ok(())
 }
 

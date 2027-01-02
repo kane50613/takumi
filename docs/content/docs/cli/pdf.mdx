@@ -115,6 +115,17 @@ Use `--page A1 --margin 0` and set `body { margin: 0; height: 100vh }`.
 <section>Second slide</section>
 ```
 
+## Render pages as images [#render-pages-as-images]
+
+Put one `%d` (or zero-padded `%03d`) placeholder in `-o` with an image extension (`png`, `jpg`, `webp`, or `svg`) to write one image per paginated sheet:
+
+```sh
+takumi report.html -o page-%d.png --dpr 2
+takumi report.html -o slide-%03d.webp --pages 1-5 --quality 85
+```
+
+Every sheet matches the PDF layout: `@page` size, margins, backgrounds, borders, margin boxes, `counter(page)` / `counter(pages)`, repeated `position: fixed` elements, and `--header` / `--footer` (`pageNumber` and `totalPages`). Sheets default to a white paper background unless you pass `--background`.
+
 ## Markdown [#render-markdown]
 
 `takumi` reads HTML only, so convert first.

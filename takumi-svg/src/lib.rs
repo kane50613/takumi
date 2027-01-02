@@ -51,6 +51,8 @@ mod text;
 
 use std::sync::Arc;
 
+#[cfg(feature = "pages")]
+pub use render::PageSvg;
 pub use render::render;
 pub use takumi_core::RenderOptions as SvgOptions;
 use takumi_core::{

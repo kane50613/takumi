@@ -1730,6 +1730,7 @@ dependencies = [
  "encoding_rs",
  "libc",
  "log",
+ "rayon",
  "rustls",
  "serde_json",
  "takumi",

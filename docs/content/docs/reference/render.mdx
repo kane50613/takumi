@@ -125,7 +125,7 @@ The input is JSX, an HTML string, or a node tree. The result is a `Buffer` on th
     jsx: {
       type: "FromJsxOptions",
       description:
-        '`defaultStyles` (style presets, or `false` for none) and `tailwindClassesProperty` (default `"tw"`).',
+        '`tailwindClassesProperty` (default `"tw"`). `defaultStyles` is deprecated, use `css` with a rule such as `@layer base { h1 { margin: 0 } }`.',
     },
     onWarning: {
       type: "(warning: TakumiWarning) => void",

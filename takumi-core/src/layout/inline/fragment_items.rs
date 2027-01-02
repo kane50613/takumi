@@ -85,6 +85,19 @@ struct NamedRect {
   line: LineItem,
 }
 
+fn uncovered_chars_of<'a>(
+  items: &'a FragmentItems,
+  item: &'a TextItem,
+) -> impl Iterator<Item = char> + 'a {
+  let text = item.text_in(items);
+
+  item
+    .glyphs()
+    .zip(item.clusters())
+    .filter(|(glyph, _)| glyph.id == 0)
+    .flat_map(move |(_, cluster)| text.get(cluster).unwrap_or_default().chars())
+}
+
 #[cfg(test)]
 impl std::fmt::Debug for FragmentItems {
   fn fmt(&self, fmt: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
@@ -362,15 +375,42 @@ impl FragmentItems {
 
   /// The characters shaped to `.notdef`, which no available font can draw.
   pub fn uncovered_characters(&self) -> impl Iterator<Item = char> + '_ {
-    self.text_items.iter().flat_map(|item| {
-      let text = item.text_in(self);
+    self
+      .text_items
+      .iter()
+      .flat_map(|item| uncovered_chars_of(self, item))
+  }
 
-      item
-        .glyphs()
-        .zip(item.clusters())
-        .filter(|(glyph, _)| glyph.id == 0)
-        .flat_map(move |(_, cluster)| text.get(cluster).unwrap_or_default().chars())
-    })
+  /// Like [`Self::uncovered_characters`], restricted to `layer`'s runs whose [`LineItem`] passes
+  /// `keep`.
+  pub(crate) fn uncovered_characters_in<'a>(
+    &'a self,
+    block: BoxRef<'a>,
+    layer: Option<BoxId>,
+    layout: ComputedLayout,
+    keep: impl Fn(crate::painter::LineItem) -> bool + 'a,
+  ) -> impl Iterator<Item = char> + 'a {
+    let offset = layout.content_box_offset().y;
+
+    self
+      .runs_of_layer(block, layer)
+      .iter()
+      .map(|&index| &self.text_items[index])
+      .filter(move |item| {
+        let Some(first) = item.glyphs().next() else {
+          return false;
+        };
+        let baseline = offset + first.y;
+        let (line_top, line_bottom) = item.line_box;
+
+        keep(crate::painter::LineItem {
+          baseline,
+          top: baseline - item.face.metrics.ascent,
+          bottom: baseline + item.face.metrics.descent,
+          line: (offset + line_top, offset + line_bottom),
+        })
+      })
+      .flat_map(|item| uncovered_chars_of(self, item))
   }
 
   /// Each line box's top and bottom, below the content box's top.

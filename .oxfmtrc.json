@@ -1,12 +1,15 @@
 {
   "ignorePatterns": [
     "fuzz/seeds",
-    "takumi/tests/fixtures-generated/rtl_item_hanging_ideographic_space.html"
+    "takumi/tests/fixtures-generated/rtl_item_hanging_ideographic_space.html",
+    "takumi-cli/tests/fixtures-generated/paint-nodes.json"
   ],
   "overrides": [
     {
       "files": ["takumi/tests/fixtures-html/**"],
-      "options": { "htmlWhitespaceSensitivity": "strict" }
+      "options": {
+        "htmlWhitespaceSensitivity": "strict"
+      }
     }
   ]
 }

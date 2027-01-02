@@ -64,6 +64,35 @@ pub(crate) enum ImageFormat {
   Svg,
 }
 
+impl ImageFormat {
+  pub(crate) fn raster_format(self, quality: Option<u8>) -> Option<OutputFormat> {
+    match (self, quality.map(Quality::new)) {
+      (Self::Svg, _) => None,
+      (Self::Png, _) => Some(OutputFormat::Png),
+      (Self::Jpeg, quality) => Some(OutputFormat::Jpeg {
+        quality: quality.unwrap_or_default(),
+      }),
+      (Self::Webp, Some(quality)) => Some(OutputFormat::WebP { quality }),
+      (Self::Webp, None) => Some(OutputFormat::WebPLossless),
+    }
+  }
+}
+
+pub(crate) fn warn_uncovered_characters(uncovered: impl IntoIterator<Item = char>) {
+  let named = uncovered
+    .into_iter()
+    .map(|character| format!("{character} (U+{:04X})", character as u32))
+    .collect::<Vec<_>>()
+    .join(", ");
+
+  if !named.is_empty() {
+    log::warn!(
+      target: "takumi::render",
+      "no font draws {named}, so each shows as an empty box. Pass a font that does with `--font`, or check the `font-family` of that text."
+    );
+  }
+}
+
 /// The viewport a product lays the document out in.
 #[derive(clap::Args)]
 pub(crate) struct ViewportArgs {
@@ -208,15 +237,9 @@ fn encode_raster_bitmap(
   format: ImageFormat,
   quality: Option<u8>,
 ) -> Result<Vec<u8>, Box<dyn Error>> {
-  let output_format = match (format, quality.map(Quality::new)) {
-    (ImageFormat::Png, _) => OutputFormat::Png,
-    (ImageFormat::Jpeg, quality) => OutputFormat::Jpeg {
-      quality: quality.unwrap_or_default(),
-    },
-    (ImageFormat::Webp, Some(quality)) => OutputFormat::WebP { quality },
-    (ImageFormat::Webp, None) => OutputFormat::WebPLossless,
-    (ImageFormat::Svg, _) => unreachable!("SVG is handled before raster encoding"),
-  };
+  let output_format = format
+    .raster_format(quality)
+    .expect("SVG is handled before raster encoding");
   let mut bytes = Vec::new();
   write_image(bitmap, &mut bytes, output_format)?;
   Ok(bytes)
@@ -245,17 +268,7 @@ fn draw_image(
   let uncovered =
     crate::logger::report(uncovered_options, uncovered_characters).unwrap_or_default();
 
-  if !uncovered.is_empty() {
-    let named = uncovered
-      .iter()
-      .map(|&character| format!("{character} (U+{:04X})", character as u32))
-      .collect::<Vec<_>>()
-      .join(", ");
-
-    log::warn!(target: "takumi::render",
-      "no font draws {named}, so each shows as an empty box. Pass a font that does with `--font`, or check the `font-family` of that text."
-    );
-  }
+  warn_uncovered_characters(uncovered);
   if format == ImageFormat::Svg {
     let mut options = document.render_options(viewport, fonts, images);
     options.time_ms = time_ms;
