@@ -10,20 +10,23 @@ The `defaultStyles` option of `jsx` and `fromJsx()` and the exported `defaultSty
 
 #### Migration
 
-Change the elements you use. In the `base` layer, `tw` classes still win.
+An entry replaced all defaults of an element. A rule changes only what it names. In the `base` layer, `tw` classes still win.
 
 ```diff
-- await render(<Card />, { jsx: { defaultStyles: { ...defaultStylePresets, h1: { margin: 0 } } } });
+- await render(<Card />, {
+-   jsx: {
+-     defaultStyles: { ...defaultStylePresets, h1: { ...defaultStylePresets.h1, margin: 0 } },
+-   },
+- });
 + await render(<Card />, { css: "@layer base { h1 { margin: 0 } }" });
 ```
 
-For no defaults at all, as `defaultStyles: false` gives:
+For no defaults, as with `defaultStyles: false`, use this rule. Only `<bdo>` keeps its text direction.
 
 ```css
 @layer base {
-  :not(img, svg, svg *) {
+  :where(:not(img, svg, svg *)) {
     all: unset;
-    unicode-bidi: normal;
   }
 }
 ```
