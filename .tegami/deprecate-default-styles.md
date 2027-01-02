@@ -21,4 +21,4 @@ An entry replaced all defaults of an element. A rule changes only what it names.
 + await render(<Card />, { css: "@layer base { h1 { margin: 0 } }" });
 ```
 
-In place of `defaultStyles: false`, reset what you need, such as `h1, h2, p, ul { margin: 0; padding: 0 }`.
+In place of `defaultStyles: false`, reset what you need, such as `@layer base { h1, h2, p, ul { margin: 0; padding: 0 } }`.
