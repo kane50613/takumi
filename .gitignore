@@ -7,3 +7,5 @@ dist
 skills-lock.json
 /takumi-*/LICENSE
 /takumi-*/npm/**/LICENSE
+/takumi-*/CSS.md
+/takumi-cli/npm/CSS.md

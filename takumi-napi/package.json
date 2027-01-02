@@ -29,7 +29,8 @@
   "files": [
     "dist",
     "index.d.ts",
-    "not-available.js"
+    "not-available.js",
+    "CSS.md"
   ],
   "type": "module",
   "sideEffects": false,
@@ -72,7 +73,8 @@
     "artifacts": "napi create-npm-dirs && napi artifacts && napi version",
     "bench": "bun tests/bench/index.tsx",
     "publish-lint": "attw --pack . && publint --strict .",
-    "typecheck": "bun check"
+    "typecheck": "bun check",
+    "prepack": "bun ../scripts/generate-css-docs.mts --copy ."
   },
   "dependencies": {
     "@takumi-rs/helpers": "workspace:*"

@@ -34,7 +34,8 @@
   },
   "files": [
     "dist",
-    "bundlers"
+    "bundlers",
+    "CSS.md"
   ],
   "type": "module",
   "sideEffects": false,
@@ -248,7 +249,8 @@
     "prepublishOnly": "bun ../scripts/license.mts",
     "publish-lint": "attw --pack . && publint --strict .",
     "typecheck": "bun check",
-    "typecheck:published": "tsc --noEmit -p tests/types && bun tests/types/deprecations.ts"
+    "typecheck:published": "tsc --noEmit -p tests/types && bun tests/types/deprecations.ts",
+    "prepack": "bun ../scripts/generate-css-docs.mts --copy ."
   },
   "dependencies": {
     "@takumi-rs/core": "workspace:*",

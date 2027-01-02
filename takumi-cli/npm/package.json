@@ -30,7 +30,8 @@
     "takumi": "bin/takumi.js"
   },
   "files": [
-    "bin"
+    "bin",
+    "CSS.md"
   ],
   "type": "module",
   "publishConfig": {
@@ -39,7 +40,8 @@
   },
   "scripts": {
     "prepublishOnly": "bun ../../scripts/license.mts",
-    "typecheck": "bun check"
+    "typecheck": "bun check",
+    "prepack": "bun ../../scripts/generate-css-docs.mts --copy ."
   },
   "devDependencies": {
     "@types/bun": "catalog:"
