@@ -21,12 +21,4 @@ An entry replaced all defaults of an element. A rule changes only what it names.
 + await render(<Card />, { css: "@layer base { h1 { margin: 0 } }" });
 ```
 
-For no defaults, as with `defaultStyles: false`, use this rule. Only `<bdo>` keeps its text direction.
-
-```css
-@layer base {
-  :where(:not(img, svg, svg *)) {
-    all: unset;
-  }
-}
-```
+In place of `defaultStyles: false`, reset what you need, such as `h1, h2, p, ul { margin: 0; padding: 0 }`.
