@@ -320,3 +320,131 @@ fn the_replacement_of_a_removed_pdf_command_keeps_the_format() {
   assert!(message(&["pdf", "a.html", "-o", "-"]).ends_with("`takumi a.html -o - --format pdf`."));
   assert!(message(&["pdf", "a.html", "-o", "a.pdf"]).ends_with("`takumi a.html -o a.pdf`."));
 }
+
+#[test]
+fn writes_one_line_summary_to_stderr_and_respects_quiet_and_stdout() {
+  let dir = TempDir::new("stderr-summary");
+  fs::write(
+    dir.join("card.html"),
+    "<div style='width:200px;height:100px;background:#0f172a'>Hi</div>",
+  )
+  .unwrap();
+  fs::write(
+    dir.join("report.html"),
+    "<p>One</p><p style='break-before:page'>Two</p><p style='break-before:page'>Three</p>",
+  )
+  .unwrap();
+  fs::write(dir.join("warn.html"), "<p style='colr:red'>Hi</p>").unwrap();
+
+  let png = dir.takumi(&[
+    "card.html",
+    "-o",
+    "card.png",
+    "--width",
+    "200",
+    "--height",
+    "100",
+  ]);
+  let png_err = String::from_utf8_lossy(&png.stderr);
+  assert!(png.status.success(), "{png_err}");
+  assert!(png.stdout.is_empty());
+  assert!(
+    png_err.trim().starts_with("wrote card.png (200x100, "),
+    "{png_err}"
+  );
+  assert_eq!(png_err.lines().count(), 1, "{png_err}");
+
+  let pdf = dir.takumi(&["report.html", "-o", "report.pdf"]);
+  let pdf_err = String::from_utf8_lossy(&pdf.stderr);
+  assert!(pdf.status.success(), "{pdf_err}");
+  assert!(pdf.stdout.is_empty());
+  assert!(
+    pdf_err.trim().starts_with("wrote report.pdf (3 pages, "),
+    "{pdf_err}"
+  );
+  assert_eq!(pdf_err.lines().count(), 1, "{pdf_err}");
+
+  let svg = dir.takumi(&[
+    "card.html",
+    "-o",
+    "card.svg",
+    "--width",
+    "200",
+    "--height",
+    "100",
+  ]);
+  let svg_err = String::from_utf8_lossy(&svg.stderr);
+  assert!(svg.status.success(), "{svg_err}");
+  assert!(
+    svg_err.trim().starts_with("wrote card.svg (200x100, "),
+    "{svg_err}"
+  );
+
+  let warned = dir.takumi(&[
+    "warn.html",
+    "-o",
+    "warn.png",
+    "--width",
+    "200",
+    "--height",
+    "100",
+  ]);
+  let warned_err = String::from_utf8_lossy(&warned.stderr);
+  assert!(warned.status.success(), "{warned_err}");
+  assert!(
+    warned_err.trim_end().ends_with(", 1 warning)"),
+    "{warned_err}"
+  );
+
+  let quiet = dir.takumi(&[
+    "-q",
+    "card.html",
+    "-o",
+    "quiet.png",
+    "--width",
+    "200",
+    "--height",
+    "100",
+  ]);
+  assert!(quiet.status.success());
+  assert!(
+    quiet.stderr.is_empty(),
+    "{}",
+    String::from_utf8_lossy(&quiet.stderr)
+  );
+
+  let stdout_png = dir.takumi(&[
+    "card.html",
+    "-o",
+    "-",
+    "--format",
+    "png",
+    "--width",
+    "200",
+    "--height",
+    "100",
+  ]);
+  assert!(stdout_png.status.success());
+  assert!(stdout_png.stdout.starts_with(b"\x89PNG"));
+  assert!(
+    stdout_png.stderr.is_empty(),
+    "{}",
+    String::from_utf8_lossy(&stdout_png.stderr)
+  );
+
+  let paint_stdout = dir.takumi(&["paint", "card.html"]);
+  assert!(paint_stdout.status.success());
+  assert!(
+    paint_stdout.stderr.is_empty(),
+    "{}",
+    String::from_utf8_lossy(&paint_stdout.stderr)
+  );
+
+  let paint_file = dir.takumi(&["paint", "card.html", "-o", "paint.txt"]);
+  let paint_err = String::from_utf8_lossy(&paint_file.stderr);
+  assert!(paint_file.status.success(), "{paint_err}");
+  assert!(
+    paint_err.trim().starts_with("wrote paint.txt ("),
+    "{paint_err}"
+  );
+}

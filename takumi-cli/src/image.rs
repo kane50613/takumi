@@ -14,7 +14,8 @@ use takumi::{
 use takumi_core::{paint_tree::paint_tree, resources::image::MAX_RASTER_PIXELS};
 
 use crate::{
-  product::{Files, Loaded, Media},
+  input::svg_attr,
+  product::{Files, Loaded, Media, Rendered},
   selector::ElementSelector,
 };
 
@@ -144,7 +145,7 @@ fn draw_image(
   quality: Option<u8>,
   selector: Option<&ElementSelector>,
   format: ImageFormat,
-) -> Result<Vec<u8>, Box<dyn Error>> {
+) -> Result<Rendered, Box<dyn Error>> {
   let fonts = &fonts;
   let uncovered = crate::logger::report(
     document.render_options(viewport, fonts, images.clone()),
@@ -167,8 +168,12 @@ fn draw_image(
     (ImageFormat::Svg, _) => {
       let svg =
         crate::logger::report(document.render_options(viewport, fonts, images), render_svg)?;
+      let detail = svg_dimensions(&svg);
 
-      return Ok(svg.into_bytes());
+      return Ok(Rendered {
+        bytes: svg.into_bytes(),
+        detail,
+      });
     }
     (ImageFormat::Png, _) => OutputFormat::Png,
     (ImageFormat::Jpeg, quality) => OutputFormat::Jpeg {
@@ -208,11 +213,21 @@ fn draw_image(
     Some((selector, tree)) => selector.crop(&tree, &bitmap)?,
     None => bitmap,
   };
+  let detail = Some(format!("{}x{}", bitmap.width(), bitmap.height()));
   let mut bytes = Vec::new();
 
   write_image(&bitmap, &mut bytes, format)?;
 
-  Ok(bytes)
+  Ok(Rendered { bytes, detail })
+}
+
+fn svg_dimensions(svg: &str) -> Option<String> {
+  let start = svg.find("<svg")?;
+  let end = svg[start..].find('>')? + start;
+  let tag = &svg[start..end];
+  let width = svg_attr(tag, "width")?;
+  let height = svg_attr(tag, "height")?;
+  Some(format!("{width}x{height}"))
 }
 
 #[cfg(test)]

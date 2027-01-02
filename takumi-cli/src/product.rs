@@ -54,6 +54,53 @@ pub(crate) struct Loaded {
   pub(crate) images: Images,
 }
 
+/// The rendered bytes of a command and the optional summary detail (dimensions or page count).
+pub(crate) struct Rendered {
+  pub(crate) bytes: Vec<u8>,
+  pub(crate) detail: Option<String>,
+}
+
+/// Prints the one-line completion summary to standard error for any output format, unless `-q` is set.
+pub(crate) fn report_written(target: &str, detail: Option<&str>, bytes: Option<usize>) {
+  if Logger::is_quiet() {
+    return;
+  }
+
+  let mut parts = Vec::with_capacity(3);
+  if let Some(detail) = detail.filter(|detail| !detail.is_empty()) {
+    parts.push(detail.to_owned());
+  }
+  if let Some(bytes) = bytes {
+    parts.push(format_bytes(bytes));
+  }
+  let warnings = Logger::warnings();
+  if warnings > 0 {
+    parts.push(format!(
+      "{warnings} {}",
+      if warnings == 1 { "warning" } else { "warnings" }
+    ));
+  }
+
+  if parts.is_empty() {
+    eprintln!("wrote {target}");
+  } else {
+    eprintln!("wrote {target} ({})", parts.join(", "));
+  }
+}
+
+fn format_bytes(bytes: usize) -> String {
+  const KB: f64 = 1024.0;
+  const MB: f64 = 1024.0 * 1024.0;
+  let value = bytes as f64;
+  if value < KB {
+    format!("{bytes} B")
+  } else if value < MB {
+    format!("{:.1} KB", value / KB)
+  } else {
+    format!("{:.2} MB", value / MB)
+  }
+}
+
 impl Files {
   pub(crate) fn run(
     &self,
@@ -61,7 +108,7 @@ impl Files {
     deny_warnings: bool,
     is_text: bool,
     default_stdout: bool,
-    render: impl FnOnce(Loaded, &Media) -> Result<Vec<u8>, Box<dyn Error>>,
+    render: impl FnOnce(Loaded, &Media) -> Result<Rendered, Box<dyn Error>>,
   ) -> Result<(), Box<dyn Error>> {
     let Self { input, output } = self;
     let loaded = input.read()?;
@@ -156,8 +203,31 @@ impl Files {
       },
       &media,
     )?;
-    log::info!(target: "takumi::render", "rendered {} bytes", rendered.len());
+    log::info!(target: "takumi::render", "rendered {} bytes", rendered.bytes.len());
     Logger::deny_warnings(deny_warnings)?;
-    output.write(&rendered, is_text, default_stdout)
+    output.write(&rendered.bytes, is_text, default_stdout)?;
+    if let Some(path) = output.file_path(default_stdout) {
+      report_written(
+        &path.display().to_string(),
+        rendered.detail.as_deref(),
+        Some(rendered.bytes.len()),
+      );
+    }
+    Ok(())
+  }
+}
+
+#[cfg(test)]
+mod tests {
+  use super::format_bytes;
+
+  #[test]
+  fn formats_human_readable_byte_sizes() {
+    assert_eq!(format_bytes(0), "0 B");
+    assert_eq!(format_bytes(512), "512 B");
+    assert_eq!(format_bytes(1024), "1.0 KB");
+    assert_eq!(format_bytes(87_142), "85.1 KB");
+    assert_eq!(format_bytes(25_805), "25.2 KB");
+    assert_eq!(format_bytes(1024 * 1024), "1.00 MB");
   }
 }

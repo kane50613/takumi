@@ -56,7 +56,8 @@ fn a_page_and_its_header_keep_their_own_image_of_one_name() {
   let messages = String::from_utf8_lossy(&output.stderr);
 
   assert!(output.status.success(), "{messages}");
-  assert!(messages.is_empty(), "{messages}");
+  assert!(!messages.contains("warning:"), "{messages}");
+  assert!(messages.contains("wrote out.pdf (1 page, "), "{messages}");
 }
 
 #[test]

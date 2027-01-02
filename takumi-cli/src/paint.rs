@@ -12,7 +12,7 @@ use takumi_core::paint_tree::{
 
 use crate::{
   image::ViewportArgs,
-  product::{Files, Loaded, Media},
+  product::{Files, Loaded, Media, Rendered},
 };
 
 /// How far a box may cross a canvas edge before it counts as cut off, absorbing float error.
@@ -93,13 +93,14 @@ impl PaintArgs {
           document.render_options(viewport, &fonts, images),
           paint_tree,
         )?;
-        Ok(
-          match format {
+        Ok(Rendered {
+          bytes: match format {
             PaintFormat::Json => self.json(&tree.document)?,
             PaintFormat::Text => self.text(&tree.document),
           }
           .into_bytes(),
-        )
+          detail: None,
+        })
       },
     )
   }
