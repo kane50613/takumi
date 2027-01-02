@@ -65,15 +65,15 @@ Run a Worker directly with Wrangler, without Vite:
 
 Run `npx wrangler dev` to test locally. For JSX files, rename the entry point to `src/worker.tsx`, install `react`, and set `"jsx": "react-jsx"` in `tsconfig.json`.
 
-## Fonts
+## Fonts and renderer reuse
 
-Built-in Geist covers Western European text only. Replace the worker with this JSX version for Traditional Chinese titles. Run `npm i react`, set `"jsx": "react-jsx"` in `tsconfig.json`, and point your Worker config at `src/worker.tsx`.
+Built-in Geist covers Western European text only. It is embedded in the WebAssembly build, decoded once per isolate, and shared across renders.
 
-Call `googleFonts()` inside `fetch()`, never at module top level, because Workers forbid network requests in global scope. Pass `text` for CJK or other large families so only the needed glyphs download:
+`render()` and `ImageResponse` share one renderer per isolate, keeping registered fonts and decoded resources warm across requests. Bundle local font files as `ArrayBuffer` data with Wrangler's `Data` rule, or call `googleFonts()` inside `fetch()` (Workers forbid network requests in global scope). Pass `text` for CJK or other large families so only the needed glyphs download:
 
 ```tsx title="src/worker.tsx"
+import { ImageResponse } from "takumi-js";
 import { googleFonts } from "takumi-js/helpers";
-import { ImageResponse } from "takumi-js/response";
 
 export default {
   async fetch(request: Request): Promise<Response> {
@@ -94,7 +94,7 @@ export default {
 };
 ```
 
-Open `/?title=你好世界` locally to check the image. To use a local font with Wrangler, put `Brand.woff2` next to the worker and add this rule to the existing `wrangler.jsonc`.
+Open `/?title=你好世界` locally to check the image. To bundle a local font with Wrangler, put `Brand.woff2` next to the worker and add this rule to `wrangler.jsonc`:
 
 ```jsonc title="wrangler.jsonc"
 {
@@ -104,36 +104,99 @@ Open `/?title=你好世界` locally to check the image. To use a local font with
 
 ```tsx title="src/worker.tsx"
 import brandFont from "./Brand.woff2";
-import { ImageResponse } from "takumi-js/response";
+import { ImageResponse } from "takumi-js";
+
+const fonts = [{ name: "Brand", data: brandFont }];
 
 export default {
   async fetch(): Promise<Response> {
     return new ImageResponse(<h1 style={{ fontFamily: "Brand" }}>Hello</h1>, {
       width: 1200,
       height: 630,
-      fonts: [{ name: "Brand", data: brandFont }],
+      fonts,
     });
   },
 };
 ```
 
-## Render a PDF
+### Custom renderer or manual WebAssembly initialization
 
-```npm
-npm i takumi-pdf
+`takumi-js` initializes WebAssembly automatically on Workers, so you do not need to import `@takumi-rs/wasm` directly. To configure your own `Renderer` (for example, custom cache limits) or initialize the compiled `WebAssembly.Module` manually, call `initSync` once at module scope:
+
+```ts
+import wasm from "@takumi-rs/wasm/takumi_wasm_bg.wasm";
+import { initSync, Renderer } from "takumi-js/wasm/no-init";
+
+initSync({ module: wasm });
+const renderer = new Renderer({ cache: { maxBytes: 32 * 1024 * 1024 } });
 ```
 
-```ts title="src/worker.ts"
-import { render } from "takumi-pdf";
+## Render a PDF
+
+`takumi-pdf` loads its WebAssembly binary automatically in Cloudflare Workers. Reuse one `PdfRenderer` at module scope, pass every font your invoice languages need, and keep `uncoveredText: "error"` (the default) to fail fast when a character has no glyph instead of shipping missing text.
+
+```npm
+npm i takumi-pdf react
+```
+
+```jsonc title="wrangler.jsonc"
+{
+  "name": "pdf-invoice",
+  "main": "src/worker.tsx",
+  "compatibility_date": "2025-10-30",
+  "rules": [{ "type": "Data", "globs": ["**/*.woff2"] }],
+}
+```
+
+```tsx title="src/worker.tsx"
+import { PageNumber, PdfRenderer, TotalPages } from "takumi-pdf";
+import interFont from "./Inter.woff2";
+import notoJpFont from "./NotoSansJP.woff2";
+
+const renderer = new PdfRenderer();
+const fonts = [
+  { name: "Inter", data: interFont },
+  { name: "Noto Sans JP", data: notoJpFont },
+];
 
 export default {
-  async fetch(): Promise<Response> {
-    const pdf = await render(`<h1>Invoice 1042</h1>`, { size: "a4" });
+  async fetch(request: Request): Promise<Response> {
+    const customer = new URL(request.url).searchParams.get("customer") ?? "株式会社アーク";
 
-    return new Response(pdf, { headers: { "content-type": "application/pdf" } });
+    try {
+      const pdf = await renderer.render(
+        <main style={{ fontFamily: "Inter, 'Noto Sans JP'" }} tw="flex flex-col gap-4">
+          <h1 tw="text-2xl font-bold">Invoice 1042</h1>
+          <p>Bill to: {customer}</p>
+        </main>,
+        {
+          size: "a4",
+          margin: "2cm",
+          lang: "en",
+          outline: true,
+          fonts,
+          uncoveredText: "error",
+          metadata: { title: "Invoice 1042", authors: ["Acme Corp"] },
+          footer: (
+            <div
+              style={{ fontFamily: "Inter" }}
+              tw="flex w-full justify-center text-[10px] text-gray-500"
+            >
+              Page <PageNumber /> of <TotalPages />
+            </div>
+          ),
+        },
+      );
+
+      return new Response(pdf, { headers: { "content-type": "application/pdf" } });
+    } catch (error) {
+      return new Response(error instanceof Error ? error.message : String(error), { status: 422 });
+    }
   },
 };
 ```
+
+Set `uncoveredText: "blank"` (or `"placeholder"` outside PDF/A and PDF/UA) if you prefer to render through characters no font covers instead of failing the request. For dynamic languages, call `googleFonts({ families, text })` inside `fetch()`.
 
 ## Size and limits
 

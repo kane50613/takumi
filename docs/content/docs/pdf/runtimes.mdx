@@ -27,7 +27,7 @@ Route examples: [Next.js](/docs/frameworks/nextjs#render-a-pdf), [SvelteKit](/do
 
 ## Next.js
 
-Keep `takumi-pdf` out of the bundle, so a deploy includes its native binary. If you also use `takumi-js`, include `"@takumi-rs/core"` too.
+Keep `takumi-pdf` in `serverExternalPackages`, so Next.js traces `@takumi-rs/core` for the PDF route and avoids shipping duplicate WebAssembly copies or falling back to WebAssembly on the JavaScript thread. If you also use `takumi-js`, include `"@takumi-rs/core"` too.
 
 ```ts title="next.config.ts"
 import type { NextConfig } from "next";
