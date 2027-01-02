@@ -440,6 +440,32 @@ export class WasmModule {
     );
   }
 
+  /** Each body's position-independent shape alongside the function indices it references. */
+  shapesAndCalls(): { shapes: Uint8Array[]; calls: number[][] } {
+    const shapes: Uint8Array[] = [];
+    const calls: number[][] = [];
+
+    for (const body of this.bodies) {
+      const targets: number[] = [];
+
+      shapes.push(
+        Uint8Array.from(
+          rewriteBody(body, {
+            ...KEEP,
+            function: (index) => {
+              targets.push(index);
+              return 0;
+            },
+            alignment: () => 0,
+          }),
+        ),
+      );
+      calls.push(targets);
+    }
+
+    return { shapes, calls };
+  }
+
   functions(): FunctionCode[] {
     return this.bodies.map((body, index) => {
       const signature = new Reader(this.#signatures[this.#types[index] ?? 0] ?? new Uint8Array());
