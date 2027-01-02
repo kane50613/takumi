@@ -259,6 +259,11 @@ pub(crate) fn format_duration(ms: u64) -> String {
   format!("{trimmed}s")
 }
 
+/// Formats milliseconds with fixed two-decimal seconds for contact sheet labels (`0.00s`, `1.50s`).
+pub(crate) fn format_timestamp(ms: u64) -> String {
+  format!("{:.2}s", ms as f64 / 1000.0)
+}
+
 /// Resolves the document's styled tree once and summarizes every running CSS animation.
 pub(crate) fn inspect_timeline(
   document: &Document,
@@ -525,6 +530,110 @@ impl AnimationJob<'_> {
       .render_options(self.viewport, self.fonts, self.images.clone());
     options.time_ms = time_ms;
     Ok(logger::report(options, render)?)
+  }
+
+  /// Renders `times_ms` in parallel, converting each frame on its worker thread before storing
+  /// the result so full-resolution bitmaps do not accumulate in memory.
+  pub(crate) fn render_at_times_with<T: Send + 'static>(
+    &self,
+    times_ms: &[u64],
+    convert: impl Fn(Bitmap) -> T + Sync,
+  ) -> Result<Vec<T>, Box<dyn Error>> {
+    if times_ms.is_empty() {
+      return Ok(Vec::new());
+    }
+
+    let workers = worker_count(times_ms.len());
+    if workers == 1 || times_ms.len() == 1 {
+      return times_ms
+        .iter()
+        .map(|&t| self.render_frame(t).map(&convert))
+        .collect();
+    }
+
+    let next = Mutex::new(0usize);
+    let results: Mutex<Vec<Option<T>>> = Mutex::new((0..times_ms.len()).map(|_| None).collect());
+    let first_error: Mutex<Option<String>> = Mutex::new(None);
+    let cancelled = AtomicBool::new(false);
+
+    thread::scope(|scope| {
+      let mut handles = Vec::with_capacity(workers);
+      let convert_ref = &convert;
+      for _ in 0..workers {
+        let next = &next;
+        let results = &results;
+        let first_error = &first_error;
+        let cancelled = &cancelled;
+
+        let handle = thread::Builder::new()
+          .stack_size(RENDER_STACK_SIZE)
+          .spawn_scoped(scope, move || {
+            loop {
+              if cancelled.load(Ordering::Relaxed) {
+                return;
+              }
+              let index = {
+                let Ok(mut guard) = next.lock() else {
+                  return;
+                };
+                let current = *guard;
+                if current >= times_ms.len() {
+                  return;
+                }
+                *guard = current + 1;
+                current
+              };
+              let time_ms = times_ms[index];
+              match self.render_frame(time_ms) {
+                Ok(bitmap) => {
+                  let converted = convert_ref(bitmap);
+                  if let Ok(mut guard) = results.lock() {
+                    guard[index] = Some(converted);
+                  }
+                }
+                Err(error) => {
+                  cancelled.store(true, Ordering::Relaxed);
+                  if let Ok(mut guard) = first_error.lock()
+                    && guard.is_none()
+                  {
+                    *guard = Some(error.to_string());
+                  }
+                  return;
+                }
+              }
+            }
+          });
+
+        match handle {
+          Ok(handle) => handles.push(handle),
+          Err(error) => {
+            cancelled.store(true, Ordering::Relaxed);
+            if let Ok(mut guard) = first_error.lock()
+              && guard.is_none()
+            {
+              *guard = Some(format!("could not start a render worker: {error}"));
+            }
+          }
+        }
+      }
+
+      for handle in handles {
+        let _ = handle.join();
+      }
+    });
+
+    if let Some(error) = first_error.into_inner().ok().flatten() {
+      return Err(error.into());
+    }
+
+    let frames = results
+      .into_inner()
+      .map_err(|_| "render worker state poisoned")?
+      .into_iter()
+      .collect::<Option<Vec<_>>>()
+      .ok_or("a render worker exited before finishing its frame")?;
+
+    Ok(frames)
   }
 
   /// Streams `window.frame_count` frames in strict timeline order into `on_frame`, starting from

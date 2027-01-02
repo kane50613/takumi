@@ -1258,3 +1258,124 @@ fn ffmpeg_encodes_mp4_webm_mov_with_bt709_alpha_late_alpha_warning_and_special_n
     assert!(clip_info.contains("pix_fmt=yuv420p"), "{clip_info}");
   }
 }
+
+#[test]
+fn contact_sheet_renders_default_and_custom_counts_and_validates_flags() {
+  let dir = TempDir::new("anim-sheet");
+  fs::write(dir.join("slide.html"), SLIDE_HTML).unwrap();
+
+  let default_sheet = dir.takumi(&[
+    "slide.html",
+    "-o",
+    "sheet.png",
+    "--width",
+    "160",
+    "--height",
+    "90",
+    "--sheet",
+  ]);
+  let err = String::from_utf8_lossy(&default_sheet.stderr);
+  assert!(default_sheet.status.success(), "{err}");
+  assert!(
+    err.contains("wrote sheet.png (") && err.contains(", 9 frames, "),
+    "{err}"
+  );
+  let png = fs::read(dir.join("sheet.png")).unwrap();
+  assert!(png.starts_with(b"\x89PNG"));
+  let sheet_w = u32::from_be_bytes(png[16..20].try_into().unwrap());
+  let sheet_h = u32::from_be_bytes(png[20..24].try_into().unwrap());
+  assert!(
+    sheet_w > 400 && sheet_h > 300,
+    "sheet size {sheet_w}x{sheet_h}"
+  );
+
+  // Custom count with timeline slicing on WebP writes a STILL WebP grid (not ANIM).
+  let custom = dir.takumi(&[
+    "slide.html",
+    "-o",
+    "sheet4.webp",
+    "--width",
+    "160",
+    "--height",
+    "90",
+    "--sheet",
+    "4",
+    "--from",
+    "200ms",
+    "--to",
+    "800ms",
+  ]);
+  let custom_err = String::from_utf8_lossy(&custom.stderr);
+  assert!(custom.status.success(), "{custom_err}");
+  assert!(
+    custom_err.contains("wrote sheet4.webp (") && custom_err.contains(", 4 frames, "),
+    "{custom_err}"
+  );
+  let webp = fs::read(dir.join("sheet4.webp")).unwrap();
+  assert!(webp.starts_with(b"RIFF"));
+  assert!(!webp.windows(4).any(|w| w == b"ANIM"));
+
+  // Invalid combinations exit 2.
+  for args in [
+    &["slide.html", "-o", "out.mp4", "--sheet"][..],
+    &["slide.html", "-o", "out.svg", "--sheet"][..],
+    &["slide.html", "-o", "out.pdf", "--sheet"][..],
+    &["slide.html", "-o", "sheet.png", "--sheet", "--at", "500ms"][..],
+    &[
+      "slide.html",
+      "-o",
+      "sheet.png",
+      "--sheet",
+      "--selector",
+      ".box",
+    ][..],
+    &["slide.html", "-o", "sheet.png", "--sheet", "1"][..],
+    &["slide.html", "-o", "sheet.png", "--sheet", "100"][..],
+  ] {
+    let out = dir.takumi(args);
+    assert_eq!(
+      out.status.code(),
+      Some(2),
+      "{args:?}: {}",
+      String::from_utf8_lossy(&out.stderr)
+    );
+  }
+}
+
+#[test]
+fn contact_sheet_handles_frames_whose_content_height_changes() {
+  let dir = TempDir::new("anim-sheet-grow");
+  let html = r#"<!doctype html>
+<html>
+<head>
+<style>
+  * { margin: 0; padding: 0; }
+  .grow {
+    width: 200px;
+    background: #2563eb;
+    animation: grow 1s linear forwards;
+  }
+  @keyframes grow {
+    from { height: 100px; }
+    to { height: 200px; }
+  }
+</style>
+</head>
+<body><div class="grow"></div></body>
+</html>"#;
+  fs::write(dir.join("grow.html"), html).unwrap();
+
+  let out = dir.takumi(&[
+    "grow.html",
+    "-o",
+    "sheet.png",
+    "--width",
+    "200",
+    "--sheet",
+    "2",
+  ]);
+  let stderr = String::from_utf8_lossy(&out.stderr);
+  assert!(out.status.success(), "{stderr}");
+  let png = fs::read(dir.join("sheet.png")).unwrap();
+  assert!(png.starts_with(b"\x89PNG"));
+}

@@ -1,10 +1,10 @@
-//! Image, animated image, and video rendering: PNG, JPEG, WebP, SVG, GIF, APNG, MP4, WebM, MOV.
+//! Image, animated image, video, and contact sheet rendering.
 
 use std::error::Error;
 
 use clap::ValueEnum;
 use takumi::{
-  prelude::{ColorScheme, Error as RenderError, OutputFormat, Quality, Viewport},
+  prelude::{Bitmap, ColorScheme, Error as RenderError, OutputFormat, Quality, Viewport},
   unstable::{
     raster::{render, uncovered_characters},
     svg::render as render_svg,
@@ -16,7 +16,7 @@ use takumi_core::{paint_tree::paint_tree, resources::image::MAX_RASTER_PIXELS};
 use crate::{
   animation::{
     AnimationOptions, AnimationOutput, BuiltinAnimationFormat, ffmpeg::VideoFormat,
-    render_animation_output, timeline::settled_time_ms,
+    render_animation_output, render_sheet_bitmap, timeline::settled_time_ms,
   },
   input::svg_attr,
   product::{Files, Loaded, Media, Rendered},
@@ -171,6 +171,57 @@ pub(crate) fn render_animation(
   )
 }
 
+pub(crate) fn render_sheet(
+  files: Files,
+  viewport_args: &ViewportArgs,
+  options: AnimationOptions,
+  count: u32,
+  format: ImageFormat,
+  deny_warnings: bool,
+) -> Result<(), Box<dyn Error>> {
+  files.run(
+    |input| {
+      let width = viewport_args.width.or(input.svg_width).unwrap_or(1200);
+      Media::Screen(viewport_args.viewport_with_width(width))
+    },
+    deny_warnings,
+    false,
+    false,
+    |loaded, media| {
+      let Media::Screen(viewport) = media else {
+        unreachable!()
+      };
+      let bitmap = render_sheet_bitmap(loaded, *viewport, options, count)?;
+      let detail = Some(format!(
+        "{}x{}, {count} frames",
+        bitmap.width(),
+        bitmap.height()
+      ));
+      let bytes = encode_raster_bitmap(&bitmap, format, options.quality)?;
+      Ok(Rendered { bytes, detail })
+    },
+  )
+}
+
+fn encode_raster_bitmap(
+  bitmap: &Bitmap,
+  format: ImageFormat,
+  quality: Option<u8>,
+) -> Result<Vec<u8>, Box<dyn Error>> {
+  let output_format = match (format, quality.map(Quality::new)) {
+    (ImageFormat::Png, _) => OutputFormat::Png,
+    (ImageFormat::Jpeg, quality) => OutputFormat::Jpeg {
+      quality: quality.unwrap_or_default(),
+    },
+    (ImageFormat::Webp, Some(quality)) => OutputFormat::WebP { quality },
+    (ImageFormat::Webp, None) => OutputFormat::WebPLossless,
+    (ImageFormat::Svg, _) => unreachable!("SVG is handled before raster encoding"),
+  };
+  let mut bytes = Vec::new();
+  write_image(bitmap, &mut bytes, output_format)?;
+  Ok(bytes)
+}
+
 fn draw_image(
   Loaded {
     document,
@@ -205,25 +256,17 @@ fn draw_image(
       "no font draws {named}, so each shows as an empty box. Pass a font that does with `--font`, or check the `font-family` of that text."
     );
   }
-  let format = match (format, quality.map(Quality::new)) {
-    (ImageFormat::Svg, _) => {
-      let mut options = document.render_options(viewport, fonts, images);
-      options.time_ms = time_ms;
-      let svg = crate::logger::report(options, render_svg)?;
-      let detail = svg_dimensions(&svg);
+  if format == ImageFormat::Svg {
+    let mut options = document.render_options(viewport, fonts, images);
+    options.time_ms = time_ms;
+    let svg = crate::logger::report(options, render_svg)?;
+    let detail = svg_dimensions(&svg);
 
-      return Ok(Rendered {
-        bytes: svg.into_bytes(),
-        detail,
-      });
-    }
-    (ImageFormat::Png, _) => OutputFormat::Png,
-    (ImageFormat::Jpeg, quality) => OutputFormat::Jpeg {
-      quality: quality.unwrap_or_default(),
-    },
-    (ImageFormat::Webp, Some(quality)) => OutputFormat::WebP { quality },
-    (ImageFormat::Webp, None) => OutputFormat::WebPLossless,
-  };
+    return Ok(Rendered {
+      bytes: svg.into_bytes(),
+      detail,
+    });
+  }
   let region = selector
     .map(|selector| -> Result<_, Box<dyn Error>> {
       let mut options = document.render_options(viewport, fonts, images.clone());
@@ -256,9 +299,7 @@ fn draw_image(
     None => bitmap,
   };
   let detail = Some(format!("{}x{}", bitmap.width(), bitmap.height()));
-  let mut bytes = Vec::new();
-
-  write_image(&bitmap, &mut bytes, format)?;
+  let bytes = encode_raster_bitmap(&bitmap, format, quality)?;
 
   Ok(Rendered { bytes, detail })
 }
