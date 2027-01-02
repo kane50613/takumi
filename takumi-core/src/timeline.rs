@@ -537,7 +537,24 @@ mod imp {
           self.entries[e.parent as usize].has_own_end = true;
         }
       }
+      // The element whose end each one takes, and the last one inside each.
+      let mut ends_with = vec![NONE; n];
+      let mut last_inside = (0..n as u32).collect::<Vec<_>>();
+      for i in (0..n).rev() {
+        let parent = self.entries[i].parent;
+        if parent != NONE {
+          last_inside[parent as usize] = last_inside[parent as usize].max(last_inside[i]);
+        }
+      }
       for i in 0..n {
+        let e = self.entries[i];
+        ends_with[i] = if e.has_own_end {
+          i as u32
+        } else if e.parent != NONE {
+          ends_with[e.parent as usize]
+        } else {
+          NONE
+        };
         let prev = self.entries[i].dep;
         if prev != NONE && !self.entries[prev as usize].has_own_end {
           self.entries[i].dep = self.entries[prev as usize].dep;
@@ -580,6 +597,7 @@ mod imp {
           add_edge(2 * e.parent, s_node);
         }
 
+        let follows = (e.dep, 0, false);
         let (dep, off, neg) = if let Some(raw) = e.start_attr {
           match parse_start_expr(raw) {
             None => {
@@ -596,9 +614,19 @@ mod imp {
                     .get(&(((first as u64) << 32) | u64::from(e.parent)))
                     .copied()
                     .unwrap_or(first)
-                } as u32;
-                add_edge(2 * target + 1, s_node);
-                (target, off, neg)
+                };
+                let end = ends_with[target];
+                // It lasts as long as an element around both, whose length waits for this one.
+                let never_ends = end != target as u32
+                  && end != NONE
+                  && self.entries[end as usize].explicit_dur == OPEN
+                  && (end..=last_inside[end as usize]).contains(&(i as u32));
+                if never_ends {
+                  self.warn(WARN_ATTR);
+                  follows
+                } else {
+                  (target as u32, off, neg)
+                }
               }
               None => {
                 self.warn(WARN_ATTR);
@@ -606,12 +634,12 @@ mod imp {
               }
             },
           }
-        } else if e.dep != NONE {
-          add_edge(2 * e.dep + 1, s_node);
-          (e.dep, 0, false)
         } else {
-          (NONE, 0, false)
+          follows
         };
+        if dep != NONE {
+          add_edge(2 * dep + 1, s_node);
+        }
         self.entries[i].dep = dep;
         self.entries[i].off = off;
         self.entries[i].neg = neg;
@@ -1503,7 +1531,7 @@ mod imp {
         ]
       );
 
-      // Sibling inside an inferred parent referencing a static sibling's inherited end is a cycle.
+      // A static sibling ends with the parent, whose length waits for this one, so nothing can follow it.
       let cycle_in_inferred = Node::container([timed(
         None,
         Some("0"),
@@ -1518,7 +1546,7 @@ mod imp {
       assert!(
         warns
           .iter()
-          .any(|w| w.to_string().contains("cyclic `data-start`")),
+          .any(|w| w.to_string().contains("invalid `data-start`")),
         "{warns:?}"
       );
 
@@ -1551,7 +1579,7 @@ mod imp {
         assert!(
           warns
             .iter()
-            .any(|w| w.to_string().contains("cyclic `data-start`")),
+            .any(|w| w.to_string().contains("invalid `data-start`")),
           "{warns:?}"
         );
 
@@ -1585,6 +1613,50 @@ mod imp {
           "{warns:?}"
         );
       }
+
+      for c_start in [None, Some("b")] {
+        let (w, warns) = resolve(Node::container([timed(
+          None,
+          Some("0"),
+          None,
+          [
+            timed(Some("a"), Some("0"), None, []),
+            timed(Some("b"), Some("a"), Some("1"), []),
+            timed(None, c_start, Some("1"), []),
+          ],
+        )]));
+        assert_eq!(
+          w,
+          vec![
+            (0, Some(2000)),
+            (0, Some(2000)),
+            (0, Some(1000)),
+            (1000, Some(2000)),
+          ],
+          "c_start={c_start:?}"
+        );
+        assert_eq!(warns.len(), 1, "{warns:?}");
+      }
+
+      let scene = |id, start, still| {
+        timed(
+          Some(id),
+          Some(start),
+          None,
+          [
+            timed(Some(still), Some("0"), None, []),
+            timed(None, Some(still), Some("1"), []),
+          ],
+        )
+      };
+      let (w, _) = resolve(Node::container([
+        scene("P", "0", "a"),
+        scene("Q", "P", "c"),
+      ]));
+      assert_eq!(
+        w,
+        [vec![(0, Some(1000)); 3], vec![(1000, Some(2000)); 3]].concat()
+      );
     }
   }
 }
