@@ -6,7 +6,7 @@ use std::sync::atomic::{AtomicU8, Ordering};
 /// The instruction sets a loop is compiled for besides the target's own.
 #[cfg(target_arch = "x86_64")]
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
-enum Level {
+pub(crate) enum Level {
   Baseline,
   Avx2,
   Avx512,
@@ -16,7 +16,7 @@ enum Level {
 impl Level {
   /// What this CPU has. The standard library remembers the answer.
   #[inline]
-  fn detect() -> Self {
+  pub(crate) fn detect() -> Self {
     let level = if is_x86_feature_detected!("avx512f")
       && is_x86_feature_detected!("avx512bw")
       && is_x86_feature_detected!("avx512dq")
