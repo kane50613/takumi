@@ -81,7 +81,7 @@ It ignores `format`, `quality`, `lossless`, `dithering`, `drawDebugBorder`, and 
 An aborted `signal` rejects the render with its reason and cancels downloads.
 
 ```tsx twoslash
-import { ImageResponse } from "takumi-js/response";
+import { ImageResponse } from "takumi-js";
 
 export function GET(request: Request) {
   return new ImageResponse(<div>Hello</div>, {

@@ -21,7 +21,39 @@ const image = await render(<div className="card">Hello</div>, {
 });
 ```
 
-A `<style>` tag in the JSX or HTML works too. See [what the stylesheet supports](/docs/reference/css).
+A `<style>` tag in the JSX or HTML works too. See [what the stylesheet supports](/docs/reference/css) and the [full property list](/docs/reference#style-properties).
+
+### HTML string with fonts and CSS to PNG
+
+`render()` takes an HTML string directly alongside `fonts` and `css` (no React or `@takumi-rs/core` import required):
+
+```ts twoslash
+import { render } from "takumi-js";
+import { googleFonts } from "takumi-js/helpers";
+
+const html = `
+  <div class="card">
+    <h1 class="title">Hello from HTML</h1>
+    <div class="row"><span>One</span><span>Two</span></div>
+  </div>
+`;
+
+const css = `
+  :root { --accent: #2563eb; }
+  .card { display: flex; flex-direction: column; gap: 16px; padding: 48px; border: 6px double var(--accent); }
+  .title { margin: 0; text-shadow: 0 2px 6px rgba(0, 0, 0, 0.2); transform: rotate(-1deg); }
+  .row { display: flex; flex-wrap: wrap; gap: 12px; }
+`;
+
+const png = await render(html, {
+  width: 1200,
+  height: 630,
+  css,
+  fonts: await googleFonts(["Inter"]),
+});
+
+await Bun.write("card.png", png);
+```
 
 ## Tailwind [#tailwind-without-a-build-step]
 
@@ -36,6 +68,16 @@ A `<style>` tag in the JSX or HTML works too. See [what the stylesheet supports]
 The `style` prop beats a stylesheet, and a stylesheet beats a Tailwind class. `!important` and `@layer` [change that](/docs/tailwind#utilities-in-the-cascade).
 
 ## Differences from a browser
+
+- `box-sizing` defaults to `border-box` across the JavaScript API and CLI (unlike browsers, which default to `content-box`). To match the browser default, add this rule to your stylesheet:
+
+```css
+*,
+::before,
+::after {
+  box-sizing: content-box;
+}
+```
 
 - Interaction selectors such as `:hover` and `:focus` never match.
 - Headings and paragraphs keep their default margins. Set `margin: 0` to remove them.
