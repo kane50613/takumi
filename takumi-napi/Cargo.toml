@@ -24,7 +24,16 @@ features = ["raster", "json", "pdf", "rayon", "native-motion"]
 [dependencies.takumi-core]
 path = "../takumi-core"
 default-features = false
-features = ["woff2", "woff", "svg-raster", "image-decoding", "html", "html-svg-nodes", "timeline", "native-motion"]
+features = [
+  "woff2",
+  "woff",
+  "svg-raster",
+  "image-decoding",
+  "html",
+  "html-svg-nodes",
+  "timeline",
+  "native-motion",
+]
 
 [dependencies.takumi-raster]
 path = "../takumi-raster"
