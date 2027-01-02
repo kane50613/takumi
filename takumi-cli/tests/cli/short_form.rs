@@ -136,6 +136,11 @@ fn common_flag_mistakes_name_the_right_flag() {
     ("--scale", "--dpr"),
     ("--page-size", "--page"),
     ("--size", "--page"),
+    ("--fonts", "--font"),
+    ("--font-dir", "--font"),
+    ("--strict", "--deny-warnings"),
+    ("--transparent", "transparent"),
+    ("-w", "--width"),
   ] {
     let output = Command::new(env!("CARGO_BIN_EXE_takumi"))
       .args(["page.html", "-o", "page.pdf", wrong])
@@ -145,6 +150,15 @@ fn common_flag_mistakes_name_the_right_flag() {
     assert_eq!(output.status.code(), Some(2), "{wrong}: {stderr}");
     assert!(stderr.contains(right), "{wrong}: {stderr}");
   }
+
+  let render_sub = Command::new(env!("CARGO_BIN_EXE_takumi"))
+    .args(["render", "card.html", "-o", "card.png"])
+    .output()
+    .expect("runs takumi");
+  let stderr = String::from_utf8_lossy(&render_sub.stderr);
+  assert_eq!(render_sub.status.code(), Some(2), "{stderr}");
+  assert!(stderr.contains("takumi card.html -o card.png"), "{stderr}");
+  assert!(stderr.contains("takumi render"), "{stderr}");
 }
 
 #[test]
