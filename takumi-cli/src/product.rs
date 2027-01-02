@@ -132,6 +132,7 @@ impl Files {
     } else {
       StyleSheetLoader::new(sandbox)
     };
+    let is_remote = matches!(loaded.location.scheme(), "http" | "https");
     let (css, paths) = match &mut media {
       Media::Screen(_) => (None, [None, None]),
       Media::Print { css, bands } => (css.take(), std::mem::take(bands)),
@@ -180,6 +181,12 @@ impl Files {
       .into_iter()
       .map(|error| error.to_string())
       .collect();
+    if is_remote && document.is_script_only() {
+      warnings.push(
+        "this page builds its content with JavaScript, which takumi does not run, so the picture is empty"
+          .to_owned(),
+      );
+    }
     let mut images = ImageCache::default();
 
     for each in std::iter::once(&document).chain(bands.iter().flatten()) {

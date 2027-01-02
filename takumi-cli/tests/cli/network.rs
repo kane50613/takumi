@@ -287,3 +287,61 @@ fn remote_page_never_reads_local_files() {
     "{err}"
   );
 }
+
+#[test]
+fn remote_script_only_page_warns_that_javascript_is_not_run() {
+  let server = TestServer::start(|req| {
+    match req {
+    "/spa" => (
+      200,
+      vec![("Content-Type", "text/html".into())],
+      b"<!doctype html><html><head><title>App</title><script type=module src=/app.js></script></head><body><div id=root></div></body></html>".to_vec(),
+    ),
+    "/with-text" => (
+      200,
+      vec![("Content-Type", "text/html".into())],
+      b"<!doctype html><html><head><script src=/app.js></script></head><body><p>Hello</p></body></html>".to_vec(),
+    ),
+    "/with-svg" => (
+      200,
+      vec![("Content-Type", "text/html".into())],
+      b"<!doctype html><html><head><script src=/app.js></script></head><body><svg width=20 height=20><rect width=20 height=20 fill=red/></svg></body></html>".to_vec(),
+    ),
+    "/comment-only" => (
+      200,
+      vec![("Content-Type", "text/html".into())],
+      b"<!doctype html><html><body><!-- <script>x()</script> --><div id=root></div></body></html>".to_vec(),
+    ),
+    _ => (404, vec![], vec![]),
+  }
+  });
+
+  let dir = TempDir::new("net-script-only");
+  let expected = "this page builds its content with JavaScript, which takumi does not run, so the picture is empty";
+
+  let spa = dir.takumi(&[&server.url("/spa"), "-o", "spa.png"]);
+  let spa_err = String::from_utf8_lossy(&spa.stderr);
+  assert!(spa.status.success(), "{spa_err}");
+  assert!(spa_err.contains(expected), "{spa_err}");
+  assert!(spa_err.trim_end().ends_with(", 1 warning)"), "{spa_err}");
+
+  let denied = dir.takumi(&[&server.url("/spa"), "-o", "denied.png", "--deny-warnings"]);
+  assert!(!denied.status.success());
+
+  for path in ["/with-text", "/with-svg", "/comment-only"] {
+    let out = dir.takumi(&[&server.url(path), "-o", "ok.png"]);
+    let err = String::from_utf8_lossy(&out.stderr);
+    assert!(out.status.success(), "{path}: {err}");
+    assert!(!err.contains(expected), "{path}: {err}");
+  }
+
+  fs::write(
+    dir.join("local.html"),
+    "<!doctype html><html><head><script src=app.js></script></head><body><div id=root></div></body></html>",
+  )
+  .unwrap();
+  let local = dir.takumi(&["local.html", "-o", "local.png"]);
+  let local_err = String::from_utf8_lossy(&local.stderr);
+  assert!(local.status.success(), "{local_err}");
+  assert!(!local_err.contains(expected), "{local_err}");
+}

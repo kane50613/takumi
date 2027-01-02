@@ -272,6 +272,8 @@ pub struct ParsedHtml {
   pub lang: Option<String>,
   /// The `name` and `content` of each `<meta>` element that has both, in document order.
   pub meta: Vec<(String, String)>,
+  /// Whether the document contains any HTML `<script>` element.
+  pub has_scripts: bool,
 }
 
 impl ParsedHtml {
@@ -369,6 +371,7 @@ pub fn parse_html(
     title: None,
     lang: None,
     meta: Vec::new(),
+    has_scripts: false,
   };
   parsed.read_document(dom.document());
   Ok(parsed)
@@ -432,6 +435,9 @@ impl ParsedHtml {
             preferred = preferred.or(title);
           }
           sheets.push((node, owner, href, title));
+        }
+        "script" => {
+          self.has_scripts = true;
         }
         "base" => {
           if self.base_href.is_none() {

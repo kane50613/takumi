@@ -39,6 +39,8 @@ pub(crate) struct Document {
   pub(crate) lang: Option<Lang>,
   /// The `name` and `content` of its `<meta>` elements.
   pub(crate) meta: Vec<(String, String)>,
+  /// Whether the parsed HTML contained any `<script>` element.
+  pub(crate) has_scripts: bool,
 }
 
 impl Document {
@@ -56,6 +58,11 @@ impl Document {
       .images(images)
       .stylesheet(Arc::clone(&self.stylesheet))
       .build()
+  }
+
+  /// Whether the document has `<script>` elements but neither text nor pictures in its body.
+  pub(crate) fn is_script_only(&self) -> bool {
+    self.has_scripts && !node_has_text_or_image(&self.node)
   }
 
   /// The non-empty `content` of each `<meta>` named `name`, in document order.
@@ -140,6 +147,7 @@ impl Document {
       base,
       title: parsed.title,
       meta: parsed.meta,
+      has_scripts: parsed.has_scripts,
       lang,
       stylesheet: Arc::clone(&stylesheet),
     };
@@ -280,6 +288,15 @@ impl Document {
       },
       Err(_) => format!("{kind}\tinvalid\t{written}"),
     }
+  }
+}
+
+fn node_has_text_or_image(node: &Node) -> bool {
+  match &node.kind {
+    NodeKind::Text(text) => !text.text.trim().is_empty(),
+    NodeKind::Image(_) => true,
+    NodeKind::Container { children } => children.iter().any(node_has_text_or_image),
+    _ => false,
   }
 }
 
