@@ -475,3 +475,233 @@ fn fractional_bitmap_background_rows_match_individual_samples() {
     assert_eq!(rows.as_ref().pixels(), pixels.as_ref().pixels(), "{name}");
   }
 }
+
+#[test]
+fn huge_gradient_and_svg_tiles_render_within_visible_area() {
+  let fonts = Fonts::default();
+  let viewport = Viewport::new((64, 64));
+
+  // Huge repeating gradient tiles (both > MAX_RASTER_PIXELS and sub-budget fractional tiles)
+  // in a 64x64 viewport.
+  for size in ["20000px 20000px", "5550.5px 5550.5px"] {
+    let grad_node = Node::container([]).with_style(
+      Style::default()
+        .with(StyleDeclaration::width(Length::Px(20_000.0)))
+        .with(StyleDeclaration::height(Length::Px(20_000.0)))
+        .with(StyleDeclaration::background_image(Some(
+          BackgroundImages::from_css_str("linear-gradient(to right, red, blue)").unwrap(),
+        )))
+        .with(StyleDeclaration::background_size(
+          BackgroundSizes::from_css_str(size).unwrap(),
+        )),
+    );
+    let grad_pixels = render(
+      RenderOptions::builder()
+        .fonts(&fonts)
+        .viewport(viewport)
+        .node(grad_node)
+        .build(),
+    )
+    .expect("huge gradient tile")
+    .into_raw();
+    assert_eq!(grad_pixels.len(), 64 * 64 * 4, "{size}");
+    assert!(
+      grad_pixels[0] > 240 && grad_pixels[2] < 15 && grad_pixels[3] == 255,
+      "{size}"
+    );
+  }
+
+  // Huge SVG background tile (20,000 x 20,000) in 64x64 viewport (whole and fractional).
+  #[cfg(feature = "svg")]
+  {
+    let svg = r##"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 200 200"><rect x="0" y="0" width="200" height="200" fill="#00ff00"/><rect x="0" y="0" width="1" height="1" fill="#ff0000"/></svg>"##;
+    let source = ImageSource::from_bytes(svg.as_bytes()).expect("parse svg");
+    for size in ["20000px 20000px", "20000.5px 20000.5px"] {
+      let node = Node::container([]).with_style(
+        Style::default()
+          .with(StyleDeclaration::width(Length::Px(20_000.0)))
+          .with(StyleDeclaration::height(Length::Px(20_000.0)))
+          .with(StyleDeclaration::background_image(Some(
+            BackgroundImages::from_css_str("url(test://huge-svg)").unwrap(),
+          )))
+          .with(StyleDeclaration::background_size(
+            BackgroundSizes::from_css_str(size).unwrap(),
+          )),
+      );
+      let pixels = render(
+        RenderOptions::builder()
+          .fonts(&fonts)
+          .viewport(viewport)
+          .node(node)
+          .images(HashMap::from([(
+            Arc::from("test://huge-svg"),
+            source.clone(),
+          )]))
+          .build(),
+      )
+      .expect("huge svg tile")
+      .into_raw();
+      assert_eq!(pixels.len(), 64 * 64 * 4, "{size}");
+      // Top-left 100x100 of 20,000x20,000 corresponds to viewBox 0..1 x 0..1 (red).
+      assert_eq!(&pixels[0..4], &[255, 0, 0, 255], "{size}");
+    }
+  }
+}
+
+#[test]
+fn tiny_tile_repeated_a_million_times_matches_pattern() {
+  let fonts = Fonts::default();
+  // 2x2 checkerboard repeated 500x500 = 250,000 times and 1x1 repeated 1,000,000 times on 1000x1000.
+  let one_px =
+    ImageSource::from(ImageBuffer::from_rgba_bytes(vec![10, 20, 30, 255], 1, 1).unwrap());
+  let node = Node::container([]).with_style(
+    Style::default()
+      .with(StyleDeclaration::width(Percentage(100.0)))
+      .with(StyleDeclaration::height(Percentage(100.0)))
+      .with(StyleDeclaration::background_image(Some(
+        BackgroundImages::from_css_str("url(test://1px)").unwrap(),
+      ))),
+  );
+  let pixels = render(
+    RenderOptions::builder()
+      .fonts(&fonts)
+      .viewport(Viewport::new((1000, 1000)))
+      .node(node)
+      .images(HashMap::from([(Arc::from("test://1px"), one_px)]))
+      .build(),
+  )
+  .expect("1x1 repeated 1M times")
+  .into_raw();
+  assert!(
+    pixels
+      .as_chunks::<4>()
+      .0
+      .iter()
+      .all(|&p| p == [10, 20, 30, 255])
+  );
+
+  let two_px = ImageSource::from(
+    ImageBuffer::from_rgba_bytes(
+      vec![
+        255, 0, 0, 255, 0, 255, 0, 255, 0, 0, 255, 255, 255, 255, 0, 255,
+      ],
+      2,
+      2,
+    )
+    .unwrap(),
+  );
+  let node = Node::container([]).with_style(
+    Style::default()
+      .with(StyleDeclaration::width(Percentage(100.0)))
+      .with(StyleDeclaration::height(Percentage(100.0)))
+      .with(StyleDeclaration::background_image(Some(
+        BackgroundImages::from_css_str("url(test://2px)").unwrap(),
+      ))),
+  );
+  let pixels = render(
+    RenderOptions::builder()
+      .fonts(&fonts)
+      .viewport(Viewport::new((1000, 1000)))
+      .node(node)
+      .images(HashMap::from([(Arc::from("test://2px"), two_px)]))
+      .build(),
+  )
+  .expect("2x2 repeated 250k times")
+  .into_raw();
+  let expected = [
+    [255, 0, 0, 255],
+    [0, 255, 0, 255],
+    [0, 0, 255, 255],
+    [255, 255, 0, 255],
+  ];
+  let chunks = pixels.as_chunks::<4>().0;
+  for y in [0usize, 1, 63, 64, 511, 998, 999] {
+    for x in [0usize, 1, 63, 64, 511, 998, 999] {
+      assert_eq!(
+        chunks[y * 1000 + x],
+        expected[(y & 1) * 2 + (x & 1)],
+        "{x},{y}"
+      );
+    }
+  }
+}
+
+#[cfg(feature = "svg")]
+#[test]
+fn cropped_svg_background_under_rotated_and_filtered_parent() {
+  let fonts = Fonts::default();
+  let svg = r##"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 100 100"><rect width="100" height="100" fill="#204080"/><rect x="10" y="10" width="30" height="30" fill="#e06020"/><rect x="50" y="50" width="40" height="40" fill="#40c060"/></svg>"##;
+  let source = ImageSource::from_bytes(svg.as_bytes()).expect("parse svg");
+
+  for (name, extra_parent_decl) in [
+    (
+      "rotated",
+      StyleDeclaration::transform(Some(Transforms::from_css_str("rotate(30deg)").unwrap())),
+    ),
+    (
+      "filtered",
+      StyleDeclaration::filter(Filters::from_css_str("blur(2px)").unwrap()),
+    ),
+  ] {
+    // 200x200 SVG tile inside a 64x64 viewport (tile_area = 40,000 > visible_area <= 4,096)
+    // must match the same scene with an uncropped bitmap of the exact same SVG.
+    let render_with = |img: ImageSource| {
+      let child = Node::container([]).with_style(
+        Style::default()
+          .with(StyleDeclaration::width(Length::Px(200.0)))
+          .with(StyleDeclaration::height(Length::Px(200.0)))
+          .with(StyleDeclaration::background_image(Some(
+            BackgroundImages::from_css_str("url(test://bg)").unwrap(),
+          )))
+          .with(StyleDeclaration::background_size(
+            BackgroundSizes::from_css_str("200px 200px").unwrap(),
+          )),
+      );
+      let parent = Node::container([child]).with_style(
+        Style::default()
+          .with(StyleDeclaration::width(Length::Px(64.0)))
+          .with(StyleDeclaration::height(Length::Px(64.0)))
+          .with(extra_parent_decl.clone()),
+      );
+      render(
+        RenderOptions::builder()
+          .fonts(&fonts)
+          .viewport(Viewport::new((64, 64)))
+          .node(parent)
+          .images(HashMap::from([(Arc::from("test://bg"), img)]))
+          .build(),
+      )
+      .expect(name)
+      .into_raw()
+    };
+
+    let full_svg_bitmap = render(
+      RenderOptions::builder()
+        .fonts(&fonts)
+        .viewport(Viewport::new((200, 200)))
+        .node(
+          Node::container([]).with_style(
+            Style::default()
+              .with(StyleDeclaration::width(Length::Px(200.0)))
+              .with(StyleDeclaration::height(Length::Px(200.0)))
+              .with(StyleDeclaration::background_image(Some(
+                BackgroundImages::from_css_str("url(test://bg)").unwrap(),
+              )))
+              .with(StyleDeclaration::background_size(
+                BackgroundSizes::from_css_str("200px 200px").unwrap(),
+              )),
+          ),
+        )
+        .images(HashMap::from([(Arc::from("test://bg"), source.clone())]))
+        .build(),
+    )
+    .expect("reference full svg")
+    .into_raw();
+    let reference =
+      ImageSource::from(ImageBuffer::from_rgba_bytes(full_svg_bitmap, 200, 200).unwrap());
+
+    let actual = render_with(source.clone());
+    let expected = render_with(reference);
+    assert_eq!(actual, expected, "{name}");
+  }
+}

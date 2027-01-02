@@ -39,8 +39,15 @@ pub(super) fn read(
 }
 
 /// Reads an image without a header, as an `ALPH` chunk holds it.
+#[cfg(test)]
 pub(super) fn read_bare(data: &[u8], size: (usize, usize)) -> Result<Vec<Pixel>, DecodeFailure> {
   Decoder::new(data).read_image(size)
+}
+
+/// Reads the green channel of a headerless lossless image, as an `ALPH` chunk holds it, using one
+/// byte per pixel for standard alpha streams whose other channels are fixed.
+pub(super) fn read_alpha(data: &[u8], size: (usize, usize)) -> Result<Vec<u8>, DecodeFailure> {
+  Decoder::new(data).read_alpha(size)
 }
 
 pub(super) struct Header {
@@ -81,7 +88,7 @@ struct Code {
 
 impl Code {
   /// A code of `lengths`, where a lone symbol takes no bits.
-  #[optimize(speed)]
+  #[cfg_attr(not(target_arch = "wasm32"), optimize(speed))]
   fn new(lengths: &[u8], pool: &mut Vec<u16>) -> Result<Self, DecodeFailure> {
     let mut counts = [0_u16; MAX_CODE_LENGTH + 1];
 
@@ -160,7 +167,7 @@ impl Code {
   }
 
   /// Reads a symbol with at least 15 bits ahead.
-  #[inline(always)]
+  #[cfg_attr(not(target_arch = "wasm32"), inline(always))]
   fn read(&self, pool: &[u16], bits: &mut Bits<'_>) -> usize {
     let mut entry = pool[self.table + (bits.ahead as usize & self.mask)];
 
@@ -208,7 +215,7 @@ struct Cache {
 }
 
 impl Cache {
-  #[inline(always)]
+  #[cfg_attr(not(target_arch = "wasm32"), inline(always))]
   fn insert(&mut self, [red, green, blue, alpha]: Pixel) {
     if !self.colors.is_empty() {
       let hash = u32::from_be_bytes([alpha, red, green, blue]).wrapping_mul(0x1E35_A7BD);
@@ -232,6 +239,100 @@ struct Decoder<'a> {
   bits: Bits<'a>,
 }
 
+/// Decoded storage: four bytes per pixel for a full image, or one byte per pixel for an alpha
+/// plane whose other channels are fixed.
+enum Plane {
+  Rgba(Vec<Pixel>),
+  Alpha(Vec<u8>),
+}
+
+impl Plane {
+  fn len(&self) -> usize {
+    match self {
+      Self::Rgba(pixels) => pixels.len(),
+      Self::Alpha(alpha) => alpha.len(),
+    }
+  }
+
+  fn resize(&mut self, len: usize) {
+    match self {
+      Self::Rgba(pixels) => pixels.resize(len, [0; 4]),
+      Self::Alpha(alpha) => alpha.resize(len, 0),
+    }
+  }
+
+  fn green_at(&self, at: usize) -> u8 {
+    match self {
+      Self::Rgba(pixels) => pixels[at][1],
+      Self::Alpha(alpha) => alpha[at],
+    }
+  }
+
+  fn fill_range(&mut self, range: Range<usize>, pixel: Pixel) {
+    match self {
+      Self::Rgba(pixels) => pixels[range].fill(pixel),
+      Self::Alpha(alpha) => alpha[range].fill(pixel[1]),
+    }
+  }
+
+  fn set(&mut self, at: usize, pixel: Pixel) {
+    match self {
+      Self::Rgba(pixels) => pixels[at] = pixel,
+      Self::Alpha(alpha) => alpha[at] = pixel[1],
+    }
+  }
+
+  fn copy_back(&mut self, at: usize, distance: usize, length: usize) {
+    match self {
+      Self::Rgba(pixels) => {
+        if distance == 1 {
+          let previous = pixels[at - 1];
+          pixels[at..at + length].fill(previous);
+        } else if distance >= length {
+          pixels.copy_within(at - distance..at - distance + length, at);
+        } else {
+          for index in at..at + length {
+            pixels[index] = pixels[index - distance];
+          }
+        }
+      }
+      Self::Alpha(alpha) => {
+        if distance >= length {
+          alpha.copy_within(at - distance..at - distance + length, at);
+        } else {
+          for index in at..at + length {
+            alpha[index] = alpha[index - distance];
+          }
+        }
+      }
+    }
+  }
+
+  fn update_cache(&self, range: Range<usize>, fixed_rba: [u8; 3], cache: &mut Cache) {
+    match self {
+      Self::Rgba(pixels) => {
+        for &pixel in &pixels[range] {
+          cache.insert(pixel);
+        }
+      }
+      Self::Alpha(alpha) => {
+        let [red, blue, opacity] = fixed_rba;
+        for &green in &alpha[range] {
+          cache.insert([red, green, blue, opacity]);
+        }
+      }
+    }
+  }
+}
+
+struct ImageHeader {
+  cache_bits: u32,
+  block: u32,
+  group_of_block: Vec<u16>,
+  pool: Vec<u16>,
+  groups: Vec<Group>,
+}
+
 impl<'a> Decoder<'a> {
   fn new(input: &'a [u8]) -> Self {
     Self {
@@ -245,7 +346,10 @@ impl<'a> Decoder<'a> {
     self.bits.take(count)
   }
 
-  fn read_image(&mut self, (width, height): (usize, usize)) -> Result<Vec<Pixel>, DecodeFailure> {
+  fn read_transforms(
+    &mut self,
+    (width, height): (usize, usize),
+  ) -> Result<(Vec<Transform>, usize), DecodeFailure> {
     let mut transforms: Vec<Transform> = Vec::new();
     let mut packed_width = width;
     let mut seen = 0;
@@ -290,39 +394,70 @@ impl<'a> Decoder<'a> {
         }
       });
     }
+    Ok((transforms, packed_width))
+  }
 
-    let mut pixels = self.read_pixels((packed_width, height), true)?;
-
+  fn apply_transforms(
+    plane: &mut Plane,
+    transforms: &[Transform],
+    mut packed_width: usize,
+    (width, height): (usize, usize),
+  ) {
     for transform in transforms.iter().rev() {
       match transform {
-        Transform::Predict(block, modes) => predict(&mut pixels, packed_width, *block, modes),
-        Transform::Color(block, factors) => move_colors(&mut pixels, packed_width, *block, factors),
+        Transform::Predict(block, modes) => match plane {
+          Plane::Rgba(pixels) => predict(pixels, packed_width, *block, modes),
+          Plane::Alpha(alpha) => predict_alpha(alpha, packed_width, *block, modes),
+        },
+        Transform::Color(block, factors) => {
+          if let Plane::Rgba(pixels) = plane {
+            move_colors(pixels, packed_width, *block, factors);
+          }
+        }
         Transform::AddGreen => {
-          for pixel in &mut pixels {
-            pixel[0] = pixel[0].wrapping_add(pixel[1]);
-            pixel[2] = pixel[2].wrapping_add(pixel[1]);
+          if let Plane::Rgba(pixels) = plane {
+            for pixel in pixels.iter_mut() {
+              pixel[0] = pixel[0].wrapping_add(pixel[1]);
+              pixel[2] = pixel[2].wrapping_add(pixel[1]);
+            }
           }
         }
         Transform::Palette(packing, palette) => {
-          unpack(
-            &mut pixels,
-            (packed_width, width, height),
-            *packing,
-            palette,
-          );
+          unpack(plane, (packed_width, width, height), *packing, palette);
           packed_width = width;
         }
       }
     }
-    Ok(pixels)
   }
 
-  /// Reads the pixels of an image, or of a smaller one that serves it.
-  fn read_pixels(
+  fn read_image(&mut self, (width, height): (usize, usize)) -> Result<Vec<Pixel>, DecodeFailure> {
+    let (transforms, packed_width) = self.read_transforms((width, height))?;
+    let mut plane = Plane::Rgba(self.read_pixels((packed_width, height), true)?);
+    Self::apply_transforms(&mut plane, &transforms, packed_width, (width, height));
+    match plane {
+      Plane::Rgba(pixels) => Ok(pixels),
+      Plane::Alpha(_) => Err(Malformed),
+    }
+  }
+
+  fn read_alpha(&mut self, (width, height): (usize, usize)) -> Result<Vec<u8>, DecodeFailure> {
+    let (transforms, packed_width) = self.read_transforms((width, height))?;
+    let header = self.read_image_header((packed_width, height), true)?;
+    let alpha_only = fixed_channels(&header).is_some();
+    let mut plane = self.decode_plane((packed_width, height), header, alpha_only)?;
+    Self::apply_transforms(&mut plane, &transforms, packed_width, (width, height));
+    Ok(match plane {
+      Plane::Alpha(alpha) => alpha,
+      Plane::Rgba(pixels) => pixels.into_iter().map(|pixel| pixel[1]).collect(),
+    })
+  }
+
+  /// Reads the Huffman groups and optional cache/meta-Huffman header of an image.
+  fn read_image_header(
     &mut self,
     (width, height): (usize, usize),
     is_image: bool,
-  ) -> Result<Vec<Pixel>, DecodeFailure> {
+  ) -> Result<ImageHeader, DecodeFailure> {
     let cache_bits = if self.read_bits(1) == 1 {
       self.bits.take(4) as u32
     } else {
@@ -377,47 +512,84 @@ impl<'a> Decoder<'a> {
       groups.push(group);
     }
 
+    Ok(ImageHeader {
+      cache_bits,
+      block,
+      group_of_block,
+      pool,
+      groups,
+    })
+  }
+
+  /// Reads the pixels of an image, or of a smaller one that serves it.
+  fn read_pixels(
+    &mut self,
+    size: (usize, usize),
+    is_image: bool,
+  ) -> Result<Vec<Pixel>, DecodeFailure> {
+    let header = self.read_image_header(size, is_image)?;
+    match self.decode_plane(size, header, false)? {
+      Plane::Rgba(pixels) => Ok(pixels),
+      Plane::Alpha(_) => Err(Malformed),
+    }
+  }
+
+  fn decode_plane(
+    &mut self,
+    (width, height): (usize, usize),
+    header: ImageHeader,
+    alpha_only: bool,
+  ) -> Result<Plane, DecodeFailure> {
+    let cache_size = if header.cache_bits > 0 {
+      1 << header.cache_bits
+    } else {
+      0
+    };
     let mut cache = Cache {
       colors: vec![[0; 4]; cache_size],
-      shift: (32 - cache_bits) & 31,
+      shift: (32 - header.cache_bits) & 31,
     };
-    let mut pixels = vec![[0; 4]; width * height];
-    let across = blocks(width, block);
+    let mut plane = if alpha_only {
+      Plane::Alpha(vec![0; width * height])
+    } else {
+      Plane::Rgba(vec![[0; 4]; width * height])
+    };
+    let across = blocks(width, header.block);
     let mut at = 0;
 
     // A run of pixels that share their codes, or the rest of a row.
-    while at < pixels.len() {
+    while at < plane.len() {
       let (x, y) = (at % width, at / width);
-      let (group, end) = if group_of_block.is_empty() {
-        (0, pixels.len())
+      let (group, end) = if header.group_of_block.is_empty() {
+        (0, plane.len())
       } else {
-        let end = ((x >> block) + 1) << block;
+        let end = ((x >> header.block) + 1) << header.block;
 
         (
-          group_of_block[(y >> block) * across + (x >> block)],
+          header.group_of_block[(y >> header.block) * across + (x >> header.block)],
           y * width + end.min(width),
         )
       };
 
       at = self.read_run(
-        &groups[usize::from(group)],
-        &pool,
+        &header.groups[usize::from(group)],
+        &header.pool,
         &mut cache,
-        &mut pixels,
+        &mut plane,
         (at, end, width),
       )?;
     }
-    Ok(pixels)
+    Ok(plane)
   }
 
   /// Reads pixels from `at` until past `end`, and returns where they end.
-  #[optimize(speed)]
+  #[cfg_attr(not(target_arch = "wasm32"), optimize(speed))]
   fn read_run(
     &mut self,
     [green, red, blue, alpha, distances]: &Group,
     pool: &[u16],
     cache: &mut Cache,
-    pixels: &mut [Pixel],
+    plane: &mut Plane,
     (mut at, end, width): (usize, usize, usize),
   ) -> Result<usize, DecodeFailure> {
     let mut bits = self.bits;
@@ -428,7 +600,7 @@ impl<'a> Decoder<'a> {
 
     if fixed && green.mask == 0 && pool[green.table] < 256 {
       let pixel = [fixed_red, pool[green.table] as u8, fixed_blue, fixed_alpha];
-      pixels[at..end].fill(pixel);
+      plane.fill_range(at..end, pixel);
       cache.insert(pixel);
       return Ok(end);
     }
@@ -455,7 +627,7 @@ impl<'a> Decoder<'a> {
           [red, symbol as u8, blue, opacity]
         };
 
-        pixels[at] = pixel;
+        plane.set(at, pixel);
         at += 1;
       } else if symbol < LEVELS + LENGTHS {
         // The two codes and the length's extra bits use at most 15 + 15 + 10 of the 56 bits ahead.
@@ -468,39 +640,29 @@ impl<'a> Decoder<'a> {
 
         let distance = pixels_back(measure(distance, &mut bits), width);
 
-        if distance > at || length > pixels.len() - at {
+        if distance > at || length > plane.len() - at {
           return Err(if bits.has_overrun() {
             Truncated
           } else {
             Malformed
           });
         }
-        if distance == 1 {
-          let previous = pixels[at - 1];
-          pixels[at..at + length].fill(previous);
-        } else if distance >= length {
-          pixels.copy_within(at - distance..at - distance + length, at);
-        } else {
-          for index in at..at + length {
-            pixels[index] = pixels[index - distance];
-          }
-        }
+        plane.copy_back(at, distance, length);
         at += length;
         // Earlier repetitions can only overwrite the same slots as the final period.
         start = start.max(at - distance);
       } else {
-        pixels[at] = *cache
+        let pixel = *cache
           .colors
           .get(symbol - LEVELS - LENGTHS)
           .ok_or(Malformed)?;
+        plane.set(at, pixel);
         at += 1;
       }
 
       // An unused cache slot reads as transparent black, which hashes to slot zero.
       if !cache.colors.is_empty() {
-        for &pixel in &pixels[start..at] {
-          cache.insert(pixel);
-        }
+        plane.update_cache(start..at, [fixed_red, fixed_blue, fixed_alpha], cache);
       }
 
       if bits.has_overrun() {
@@ -585,7 +747,7 @@ fn extra_bits(symbol: usize) -> u32 {
 }
 
 /// The length or distance that `symbol` and the bits after it give.
-#[inline(always)]
+#[cfg_attr(not(target_arch = "wasm32"), inline(always))]
 fn measure(symbol: usize, bits: &mut Bits<'_>) -> usize {
   if symbol < 4 {
     return symbol + 1;
@@ -597,7 +759,7 @@ fn measure(symbol: usize, bits: &mut Bits<'_>) -> usize {
 }
 
 /// The pixels a match reaches back, where the first codes stand for those nearest above.
-#[inline(always)]
+#[cfg_attr(not(target_arch = "wasm32"), inline(always))]
 fn pixels_back(code: usize, width: usize) -> usize {
   match NEAREST.get(code - 1) {
     Some(&near) => {
@@ -610,12 +772,13 @@ fn pixels_back(code: usize, width: usize) -> usize {
 }
 
 /// The channels of two pixels added, each modulo 256.
-#[inline(always)]
+#[cfg_attr(not(target_arch = "wasm32"), inline(always))]
 fn add(a: Pixel, b: Pixel) -> Pixel {
   array::from_fn(|i| a[i].wrapping_add(b[i]))
 }
 
 /// The average of each channel, rounded down.
+#[cfg(not(target_arch = "wasm32"))]
 #[inline(always)]
 fn average(a: Pixel, b: Pixel) -> Pixel {
   let (a, b) = (u32::from_le_bytes(a), u32::from_le_bytes(b));
@@ -624,9 +787,11 @@ fn average(a: Pixel, b: Pixel) -> Pixel {
 }
 
 /// The low bit of each lane of 16 bits, one for each channel.
+#[cfg(not(target_arch = "wasm32"))]
 const ONES: u64 = 0x0001_0001_0001_0001;
 
 /// A pixel with a lane of 16 bits for each channel.
+#[cfg(not(target_arch = "wasm32"))]
 #[inline(always)]
 fn lanes(pixel: Pixel) -> u64 {
   let pairs = u64::from(u32::from_le_bytes(pixel));
@@ -636,7 +801,7 @@ fn lanes(pixel: Pixel) -> u64 {
 }
 
 /// The pixel, left or above, that is nearer to the gradient of the three around.
-#[inline(always)]
+#[cfg_attr(not(target_arch = "wasm32"), inline(always))]
 fn select(left: Pixel, above: Pixel, corner: Pixel) -> Pixel {
   let mut lean = 0;
 
@@ -667,10 +832,37 @@ fn predict(pixels: &mut [Pixel], width: usize, block: u32, modes: &[Pixel]) {
   }
 }
 
+#[cfg(target_arch = "wasm32")]
+fn predict_run(pixels: &mut [Pixel], run: Range<usize>, width: usize, mode: u8) {
+  if mode == 0 {
+    for pixel in &mut pixels[run] {
+      pixel[3] = pixel[3].wrapping_add(255);
+    }
+    return;
+  }
+  for index in run {
+    let left = pixels[index - 1];
+    if mode == 1 {
+      pixels[index] = add(pixels[index], left);
+      continue;
+    }
+    let above = pixels[index - width];
+    let corner = pixels[index - width - 1];
+    let right = pixels[index - width + 1];
+    let predicted = if mode == 11 {
+      select(left, above, corner)
+    } else {
+      array::from_fn(|c| predict_channel(left[c], above[c], corner[c], right[c], mode))
+    };
+    pixels[index] = add(pixels[index], predicted);
+  }
+}
+
+#[cfg(not(target_arch = "wasm32"))]
 #[optimize(speed)]
 fn predict_run(pixels: &mut [Pixel], run: Range<usize>, width: usize, mode: u8) {
   /// Goes through the run with the pixels to the left, above, above to the left and to the right.
-  #[inline(always)]
+  #[cfg_attr(not(target_arch = "wasm32"), inline(always))]
   fn each(
     pixels: &mut [Pixel],
     run: Range<usize>,
@@ -783,7 +975,7 @@ fn predict_run(pixels: &mut [Pixel], run: Range<usize>, width: usize, mode: u8) 
 }
 
 /// Moves red by green, and blue by green and red, as far as each block's factors say.
-#[optimize(speed)]
+#[cfg_attr(not(target_arch = "wasm32"), optimize(speed))]
 fn move_colors(pixels: &mut [Pixel], width: usize, block: u32, factors: &[Pixel]) {
   let across = blocks(width, block);
   let part =
@@ -811,30 +1003,141 @@ fn move_colors(pixels: &mut [Pixel], width: usize, block: u32, factors: &[Pixel]
   }
 }
 
+/// The fixed `[red, blue, alpha]` values shared by every used group, or `None` if any varies.
+fn fixed_channels(header: &ImageHeader) -> Option<[u8; 3]> {
+  let mut fixed = None;
+  let mut check = |[_, red, blue, alpha, _]: &Group| {
+    if red.mask != 0 || blue.mask != 0 || alpha.mask != 0 {
+      return false;
+    }
+    let values = [
+      header.pool[red.table] as u8,
+      header.pool[blue.table] as u8,
+      header.pool[alpha.table] as u8,
+    ];
+    match fixed {
+      None => {
+        fixed = Some(values);
+        true
+      }
+      Some(prev) => prev == values,
+    }
+  };
+
+  if header.group_of_block.is_empty() {
+    if let Some(group) = header.groups.first()
+      && !check(group)
+    {
+      return None;
+    }
+  } else if !header
+    .group_of_block
+    .iter()
+    .all(|&index| check(&header.groups[usize::from(index)]))
+  {
+    return None;
+  }
+  fixed
+}
+
+/// Predicts a single channel for WebP lossless predictor modes `1..=13`.
+fn predict_channel(left: u8, above: u8, corner: u8, right: u8, mode: u8) -> u8 {
+  let avg = |a: u8, b: u8| ((u16::from(a) + u16::from(b)) >> 1) as u8;
+  match mode {
+    1 => left,
+    2 => above,
+    3 => right,
+    4 => corner,
+    5..=10 => {
+      const MEAN: [[u8; 4]; 6] = [
+        [0, 3, 1, 1],
+        [0, 0, 2, 2],
+        [0, 0, 1, 1],
+        [2, 2, 1, 1],
+        [1, 1, 3, 3],
+        [0, 2, 1, 3],
+      ];
+      let around = [left, above, corner, right];
+      let [a, b, c, d] = MEAN[usize::from(mode - 5)];
+      avg(
+        avg(around[usize::from(a)], around[usize::from(b)]),
+        avg(around[usize::from(c)], around[usize::from(d)]),
+      )
+    }
+    11 => {
+      let corner = i32::from(corner);
+      if (i32::from(above) - corner).abs() < (i32::from(left) - corner).abs() {
+        left
+      } else {
+        above
+      }
+    }
+    12 => (i16::from(left) + i16::from(above) - i16::from(corner)).clamp(0, 255) as u8,
+    13 => {
+      let mean = i32::from(avg(left, above));
+      (mean + (mean - i32::from(corner)) / 2).clamp(0, 255) as u8
+    }
+    _ => 0,
+  }
+}
+
+/// Adds each block's predicted value to a single-channel alpha plane.
+fn predict_alpha(alpha: &mut [u8], width: usize, block: u32, modes: &[Pixel]) {
+  let across = blocks(width, block);
+
+  for index in 1..width {
+    alpha[index] = alpha[index].wrapping_add(alpha[index - 1]);
+  }
+  for start in (width..alpha.len()).step_by(width) {
+    let row = &modes[((start / width) >> block) * across..][..across];
+    alpha[start] = alpha[start].wrapping_add(alpha[start - width]);
+    for (column, mode) in row.iter().enumerate() {
+      let from = (column << block).max(1);
+      let to = ((column + 1) << block).min(width);
+      let mode = mode[1] & 0x0f;
+      if mode == 0 {
+        continue;
+      }
+      for index in start + from..start + to {
+        let predicted = predict_channel(
+          alpha[index - 1],
+          alpha[index - width],
+          alpha[index - width - 1],
+          alpha[index - width + 1],
+          mode,
+        );
+        alpha[index] = alpha[index].wrapping_add(predicted);
+      }
+    }
+  }
+}
+
 /// Replaces the indices in green with their colors, which spreads the pixels to their full width.
-#[optimize(speed)]
+#[cfg_attr(not(target_arch = "wasm32"), optimize(speed))]
 fn unpack(
-  pixels: &mut Vec<Pixel>,
+  plane: &mut Plane,
   (packed_width, width, height): (usize, usize, usize),
   packing: u32,
   palette: &[Pixel],
 ) {
   let bits = 8 >> packing;
+  let mask = (1 << bits) - 1;
   if packing == 0 {
-    for pixel in pixels {
-      *pixel = palette[usize::from(pixel[1])];
+    for index in 0..plane.len() {
+      let color = palette[usize::from(plane.green_at(index))];
+      plane.set(index, color);
     }
     return;
   }
 
-  pixels.resize(width * height, [0; 4]);
+  plane.resize(width * height);
   // From the end, no pixel is written before the indices it lies on are read.
   for y in (0..height).rev() {
     for x in (0..width).rev() {
-      let indices = u32::from(pixels[y * packed_width + (x >> packing)][1]);
+      let indices = u32::from(plane.green_at(y * packed_width + (x >> packing)));
       let shift = (x as u32 & ((1 << packing) - 1)) * bits;
 
-      pixels[y * width + x] = palette[(indices >> shift & ((1 << bits) - 1)) as usize];
+      plane.set(y * width + x, palette[(indices >> shift & mask) as usize]);
     }
   }
 }

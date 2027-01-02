@@ -7,7 +7,9 @@ mod vector;
 use std::{array, mem};
 
 use self::smooth::{Edges, Filter};
-use super::{lossless::Pixel, scale};
+use super::lossless::Pixel;
+#[cfg(any(feature = "webp", test))]
+use super::scale;
 use crate::{
   cpu::dispatch,
   resources::image_decoder::DecodeFailure::{self, Malformed, Truncated, Unsupported},
@@ -555,13 +557,17 @@ const ABOVE: u8 = 127;
 pub(super) fn read(
   data: &[u8],
   size: (usize, usize),
-  target: Option<(usize, usize)>,
+  #[cfg(any(feature = "webp", test))] target: Option<(usize, usize)>,
 ) -> Result<Vec<Pixel>, DecodeFailure> {
   if self::size(data)? != size {
     return Err(Malformed);
   }
 
-  Frame::new(data, size.0)?.read(size, target)
+  Frame::new(data, size.0)?.read(
+    size,
+    #[cfg(any(feature = "webp", test))]
+    target,
+  )
 }
 
 /// The size a `VP8 ` chunk starts with.
@@ -914,18 +920,28 @@ impl<'a> Frame<'a> {
   fn read(
     mut self,
     (width, height): (usize, usize),
-    target: Option<(usize, usize)>,
+    #[cfg(any(feature = "webp", test))] target: Option<(usize, usize)>,
   ) -> Result<Vec<Pixel>, DecodeFailure> {
     let chroma_size = (width.div_ceil(2), height.div_ceil(2));
+    #[cfg(any(feature = "webp", test))]
     let sizes = [(width, height), chroma_size, chroma_size];
+    #[cfg(any(feature = "webp", test))]
     let (w, h) = target.unwrap_or(sizes[0]);
+    #[cfg(not(any(feature = "webp", test)))]
+    let (w, h) = (width, height);
+    #[cfg(any(feature = "webp", test))]
     let vertical_upscale = target.is_some() && h > height;
+    #[cfg(any(feature = "webp", test))]
     let mut pixels = if vertical_upscale {
       vec![[0; 4]; w * h]
     } else {
       Vec::with_capacity(w * h)
     };
+    #[cfg(not(any(feature = "webp", test)))]
+    let mut pixels = Vec::with_capacity(w * h);
+    #[cfg(any(feature = "webp", test))]
     let mut scalers = target.map(|target| sizes.map(|size| scale::Scaler::new(size, target)));
+    #[cfg(any(feature = "webp", test))]
     let mut scaled_rows: [Vec<u8>; 3] = array::from_fn(|_| {
       if target.is_some() && !vertical_upscale && h > 0 {
         Vec::with_capacity(w * 2)
@@ -933,22 +949,31 @@ impl<'a> Frame<'a> {
         Vec::new()
       }
     });
+    #[cfg(any(feature = "webp", test))]
     let mut row_buf = vec![0_u8; if vertical_upscale { w } else { 0 }];
+    #[cfg(any(feature = "webp", test))]
     let mut out_y = [0_usize; 3];
-    let mut lines = if target.is_some() {
-      [Vec::new(), Vec::new()]
-    } else {
+    #[cfg(any(feature = "webp", test))]
+    let no_scale = target.is_none();
+    #[cfg(not(any(feature = "webp", test)))]
+    let no_scale = true;
+    let mut lines = if no_scale {
       [vec![0; chroma_size.0 * 2], vec![0; chroma_size.0 * 2]]
-    };
-    let mut sums = if target.is_some() {
-      Vec::new()
     } else {
+      [Vec::new(), Vec::new()]
+    };
+    let mut sums = if no_scale {
       vec![0; chroma_size.0]
+    } else {
+      Vec::new()
     };
     let mut written = 0;
     let down = height.div_ceil(16);
 
-    self.is_smoothed &= w >= width * 3 / 4 || h >= height * 3 / 4;
+    #[cfg(any(feature = "webp", test))]
+    {
+      self.is_smoothed &= w >= width * 3 / 4 || h >= height * 3 / 4;
+    }
 
     // Prediction reads the preceding row unfiltered. Once the next row is
     // reconstructed its predecessor can be filtered, including the shared top edge.
@@ -974,7 +999,11 @@ impl<'a> Frame<'a> {
       // The next edge can change three chroma samples. Interpolation needs one more.
       let end = if next == down { height } else { y * 16 + 8 };
 
+      #[cfg(any(feature = "webp", test))]
+      let mut handled = false;
+      #[cfg(any(feature = "webp", test))]
       if let Some(scalers) = &mut scalers {
+        handled = true;
         if vertical_upscale {
           push_upscale_rows(
             &self.planes,
@@ -1020,7 +1049,10 @@ impl<'a> Frame<'a> {
             }
           }
         }
-      } else {
+      }
+      #[cfg(not(any(feature = "webp", test)))]
+      let handled = false;
+      if !handled {
         for row in written..end {
           let near = row / 2;
           let far = if row % 2 == 0 {
@@ -1047,6 +1079,7 @@ impl<'a> Frame<'a> {
       }
     }
 
+    #[cfg(any(feature = "webp", test))]
     if vertical_upscale {
       finish_upscale_pixels(&mut pixels);
     }
@@ -1221,7 +1254,7 @@ fn read_residue(
 }
 
 /// Reads a block's coefficients from `place` on, and returns their end, or zero for none.
-#[optimize(speed)]
+#[cfg_attr(not(target_arch = "wasm32"), optimize(speed))]
 fn read_coefficients(
   bits: &mut Bits<'_>,
   probabilities: &Places,
@@ -1314,7 +1347,7 @@ fn walsh(mut values: [i32; 16]) -> [i32; 16] {
 }
 
 /// Adds the samples a block's coefficients stand for, whatever their size.
-#[optimize(speed)]
+#[cfg_attr(not(target_arch = "wasm32"), optimize(speed))]
 fn add_scalar(samples: &mut [u8], stride: usize, block: &[i16; 16]) {
   let cosine = |value: i32| value + (value.wrapping_mul(20091) >> 16);
   let sine = |value: i32| value.wrapping_mul(35468) >> 16;
@@ -1399,7 +1432,7 @@ impl Plane {
 
   /// Predicts `size` samples across and down from the row above, the column to the left, or both.
   /// An average leaves out a side that is not there.
-  #[cfg_attr(target_arch = "wasm32", optimize(speed), inline(never))]
+  #[cfg_attr(target_arch = "wasm32", inline(never))]
   #[cfg_attr(not(target_arch = "wasm32"), inline(always))]
   fn predict_block(&mut self, start: usize, size: usize, mode: u8, sides: [bool; 2]) {
     let stride = self.stride;
@@ -1446,7 +1479,7 @@ impl Plane {
   }
 
   /// Predicts each small block of a unit from those before it, and adds its residue.
-  #[cfg_attr(target_arch = "wasm32", optimize(speed), inline(never))]
+  #[cfg_attr(target_arch = "wasm32", inline(never))]
   fn read_small_blocks(
     &mut self,
     (x, y): (usize, usize),
@@ -1482,7 +1515,7 @@ impl Plane {
 
   /// The samples around a small block, from the lowest to the left, which comes three times, over
   /// the corner to the last of eight above, which comes twice.
-  #[cfg_attr(target_arch = "wasm32", optimize(speed), inline(never))]
+  #[cfg_attr(target_arch = "wasm32", inline(never))]
   fn edge(&self, start: usize, beyond: Option<[u8; 4]>) -> [u8; 16] {
     let above = start - self.stride;
     let mut edge = [0; 16];
@@ -1502,7 +1535,7 @@ impl Plane {
   }
 
   /// Predicts a small block from the averages of `edge` that `mode` chooses.
-  #[cfg_attr(target_arch = "wasm32", optimize(speed), inline(never))]
+  #[cfg_attr(target_arch = "wasm32", inline(never))]
   fn predict_from(&mut self, start: usize, mode: u8, edge: &[u8; 16]) {
     let averages = averages(edge);
     let chosen = &AVERAGES[usize::from(mode - VERTICAL)];
@@ -1515,7 +1548,7 @@ impl Plane {
   }
 
   /// Adds the residue of the small blocks of a unit, `count` across and down, from `first` on.
-  #[cfg_attr(target_arch = "wasm32", optimize(speed), inline(never))]
+  #[cfg_attr(target_arch = "wasm32", inline(never))]
   fn add_blocks(
     &mut self,
     (x, y): (usize, usize),
@@ -1542,7 +1575,7 @@ impl Plane {
   }
 
   /// Adds what a block of the residue holds, if anything, and clears it.
-  #[optimize(speed)]
+  #[cfg_attr(not(target_arch = "wasm32"), optimize(speed))]
   fn add(&mut self, start: usize, residue: &mut Residue, block: usize) {
     let bit = 1 << block;
 
@@ -1571,7 +1604,7 @@ impl Plane {
 }
 
 /// Writes two samples for each of a row, blended with those beside it and in the row `far`.
-#[optimize(speed)]
+#[cfg_attr(not(target_arch = "wasm32"), optimize(speed))]
 #[cfg_attr(target_arch = "wasm32", inline(never))]
 fn widen(near: &[u8], far: &[u8], sums: &mut [u16], output: &mut [u8]) {
   for ((sum, &near), &far) in sums.iter_mut().zip(near).zip(far) {
@@ -1590,7 +1623,7 @@ fn widen(near: &[u8], far: &[u8], sums: &mut [u16], output: &mut [u8]) {
   }
 }
 
-#[optimize(speed)]
+#[cfg_attr(not(target_arch = "wasm32"), optimize(speed))]
 #[cfg_attr(target_arch = "wasm32", inline(never))]
 fn convert(luma: &[u8], [blue, red]: [&[u8]; 2], pixels: &mut Vec<Pixel>) {
   let (whole, rest) = luma.as_chunks::<16>();
@@ -1612,6 +1645,7 @@ fn convert(luma: &[u8], [blue, red]: [&[u8]; 2], pixels: &mut Vec<Pixel>) {
 #[cold]
 #[inline(never)]
 #[optimize(size)]
+#[cfg(any(feature = "webp", test))]
 fn push_upscale_rows(
   planes: &[Plane; 3],
   sizes: &[(usize, usize); 3],
@@ -1639,6 +1673,7 @@ fn push_upscale_rows(
   }
 }
 
+#[cfg(any(feature = "webp", test))]
 #[cold]
 #[inline(never)]
 #[optimize(size)]
