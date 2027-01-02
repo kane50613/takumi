@@ -64,25 +64,25 @@ macro_rules! define_style {
   (@push_border $push:ident, $border:ident, $target:ident, $($other:tt)+) => {
     unreachable!()
   };
-  (@parse_other_fn $push:ident, $ty:ty, [$only:ident]) => {
+  (@parse_other_fn $push:ident, $ty:ty, [$($parse:path)?], [$only:ident]) => {
     |_, _| unreachable!()
   };
-  (@parse_other_fn $push:ident, $ty:ty, [$w:ident, $s:ident, $c:ident]) => {
+  (@parse_other_fn $push:ident, $ty:ty, [$($parse:path)?], [$w:ident, $s:ident, $c:ident]) => {
     |_, _| unreachable!()
   };
-  (@parse_other_fn $push:ident, $ty:ty, [$w1:ident, $w2:ident, $s1:ident, $s2:ident, $c1:ident, $c2:ident]) => {
+  (@parse_other_fn $push:ident, $ty:ty, [$($parse:path)?], [$w1:ident, $w2:ident, $s1:ident, $s2:ident, $c1:ident, $c2:ident]) => {
     |_, _| unreachable!()
   };
-  (@parse_other_fn $push:ident, $ty:ty, [
+  (@parse_other_fn $push:ident, $ty:ty, [$($parse:path)?], [
     $wt:ident, $wr:ident, $wb:ident, $wl:ident,
     $st:ident, $sr:ident, $sb:ident, $sl:ident,
     $ct:ident, $cr:ident, $cb:ident, $cl:ident
   ]) => {
     |_, _| unreachable!()
   };
-  (@parse_other_fn $push:ident, $ty:ty, $($other:tt)+) => {
+  (@parse_other_fn $push:ident, $ty:ty, [$($parse:path)?], $($other:tt)+) => {
     |input, target| {
-      StyleDeclaration::$push(<$ty as FromCss>::from_css_in(input)?, target);
+      StyleDeclaration::$push(define_style!(@parse $ty, input $(, $parse)? )?, target);
       Ok(())
     }
   };
@@ -120,6 +120,7 @@ macro_rules! define_style {
       $(
         $shorthand:ident: $shorthand_ty:ty
           $(where alias = $shorthand_alias:literal)?
+          $(where parse = $shorthand_parse:path)?
           => $(|$value:ident| $({ $($setup:tt)* })?)?
           [$($target:ident $(: $($field:tt).+)? $(= $argument:expr)?),+ $(,)?],
       )*
@@ -338,7 +339,7 @@ macro_rules! define_style {
           const PARSERS: &[Parse] = &[
             $(
               define_style!(
-                @parse_other_fn [<push_ $shorthand>], $shorthand_ty,
+                @parse_other_fn [<push_ $shorthand>], $shorthand_ty, [$($shorthand_parse)?],
                 $(|$value|)? [$($target $(: $($field).+)? $(= $argument)?),+]
               ),
             )*

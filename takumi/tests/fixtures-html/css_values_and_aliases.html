@@ -1,0 +1,66 @@
+<!doctype html>
+<html>
+  <head>
+    <meta charset="utf-8" />
+    <title>css_values_and_aliases</title>
+    <base href="../../../" />
+    <link rel="stylesheet" href="takumi/tests/shared.css" />
+    <style>
+      @charset "utf-8";
+      .wrap {
+        width: 100%;
+        height: 100%;
+        padding: 16px;
+        background: #ffffff;
+        font-family: "Geist", sans-serif;
+        display: flex;
+        flex-direction: column;
+        gap: 12px;
+      }
+      .row {
+        display: flex;
+        align-items: first baseline;
+        gap: 8px;
+        background: #f1f5f9;
+        padding: 8px;
+      }
+      .auto-self {
+        align-self: auto;
+        background: #1967d2;
+        color: #ffffff;
+        padding: 4px 8px;
+        width: -webkit-fit-content;
+      }
+      .grad {
+        width: 140px;
+        height: 40px;
+        background-image: linear-gradient(to right bottom, #2563eb, #10b981);
+      }
+      .phys {
+        display: flex;
+        justify-content: right;
+        background: #e2e8f0;
+        padding: 6px;
+      }
+      .sticky-pill {
+        position: -webkit-sticky;
+        width: fit-content;
+        background: #0f172a;
+        color: #ffffff;
+        padding: 4px 10px;
+      }
+    </style>
+  </head>
+  <body style="width: 480px; height: 220px; margin: 0; background: white">
+    <div class="wrap">
+      <div class="row">
+        <div class="auto-self">Auto fit</div>
+        <div style="font-size: 24px">Tall<br />line</div>
+        <div class="grad"></div>
+      </div>
+      <div class="phys">
+        <div class="sticky-pill">Right</div>
+      </div>
+    </div>
+  </body>
+</html>
