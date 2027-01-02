@@ -47,7 +47,7 @@ webp = ["takumi-core/webp", "takumi-raster?/webp"]
 gif = ["takumi-core/gif", "takumi-raster?/gif"]
 rayon = ["takumi-raster?/rayon"]
 # Raster rendering across pages, through takumi-core's block fragmentation.
-pages = ["takumi-raster?/pages"]
+pages = ["takumi-raster?/pages", "takumi-svg?/pages"]
 from-html = ["takumi-core/html"]
 # `@font-face` rules, whose files `needs` reports and `Fonts::load_font_file` takes.
 font-face = ["takumi-core/font-face"]

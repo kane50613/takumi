@@ -5,6 +5,7 @@ mod bounds;
 #[cfg(feature = "fragmentation")]
 mod pages;
 mod stacking_context;
+mod window;
 
 #[cfg(feature = "fragmentation")]
 use std::cmp::Reverse;
@@ -14,7 +15,7 @@ use rustc_hash::{FxHashMap, FxHashSet};
 use smallvec::SmallVec;
 
 #[cfg(feature = "fragmentation")]
-use crate::painter::{LineItem, OwnContent};
+use crate::painter::LineItem;
 use crate::{
   error::Result,
   geometry::{ComputedLayout, Point, Size, transformed_rect_extents},
@@ -22,9 +23,11 @@ use crate::{
     inline::{FragmentItems, OutlineOrder},
     tree::{BoxId, BoxRef, Boxes, ContainingBlocks, LayoutBox, LayoutResults, StitchedFragment},
   },
+  paint_chunk::{ChunkPart, PaintChunk},
   paint_property::{
     ClipId, ContainerContents, LineClampFloatClip, NodeProperties, PropertyState, PropertyTrees,
   },
+  painter::OwnContent,
   painter::{BoxPainter, OverflowClip},
   sort_key::{sort_by, sort_by_key},
   style::{Affine, Display},
@@ -44,6 +47,7 @@ pub use pages::{PageWindows, PagedScene, SceneRef};
 use stacking_context::PaintBucket;
 pub(crate) use stacking_context::{BoxPart, PaintPhase};
 pub use stacking_context::{PaintItem, PaintItemKind, StackingContextNode};
+pub use window::{ChunkWindows, LineFrame, PageWindow};
 
 /// A node's resolved paint inputs.
 #[derive(Clone)]
@@ -902,25 +906,41 @@ pub struct SceneView<'a> {
 impl SceneView<'_> {
   /// The characters of the scene's text that no font it can use draws, each once, in paint order.
   pub fn uncovered_characters(self) -> Vec<char> {
+    self.uncovered_characters_in(PageWindow::default())
+  }
+
+  /// Like [`Self::uncovered_characters`], restricted to the runs the painters keep through
+  /// `window`.
+  pub fn uncovered_characters_in(self, window: PageWindow) -> Vec<char> {
     let mut characters = Vec::new();
     let mut seen = FxHashSet::default();
+    let chunks = PaintChunk::in_paint_order(self.contexts);
+    let owners = PaintChunk::effect_owners(&chunks, self.properties);
+    let visible = window.visible_chunks(&chunks, &owners, self);
 
-    self.for_each_paint(|paint| {
-      // An inline layer paints a part of the block's lines, which the block's paint reads.
-      let Some(items) = self
-        .results
-        .fragment_items(paint.node_id, paint.fragment_index)
-        .filter(|_| paint.inline_layer.is_none())
-      else {
-        return;
+    for (index, chunk) in chunks.iter().enumerate() {
+      if chunk.part != ChunkPart::Content {
+        continue;
+      }
+      let Some(chunk_window) = visible.window_for(index) else {
+        continue;
       };
-
-      for character in items.uncovered_characters() {
+      let node = chunk.node.resolve(self.boxes);
+      let content = OwnContent::of_paint(self, node, chunk.node);
+      let font_style = content.font_style(&node.context);
+      let Ok(layout) = chunk.node.layout(self.results) else {
+        continue;
+      };
+      let Some(Ok(painted)) = content.lay_out_inline(&font_style, layout) else {
+        continue;
+      };
+      let keep = painted.line_filter(chunk_window, chunk.node.transform);
+      for character in painted.uncovered_characters(keep) {
         if seen.insert(character) {
           characters.push(character);
         }
       }
-    });
+    }
 
     characters
   }

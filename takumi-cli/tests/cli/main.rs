@@ -9,6 +9,7 @@ mod log;
 #[cfg(unix)]
 mod nesting;
 mod network;
+mod page_images;
 mod paint;
 mod pdf_bands;
 mod pdf_options;
