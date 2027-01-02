@@ -61,7 +61,7 @@ impl Budget {
   pub(crate) fn start(&self) -> Result<(), Failure> {
     let mut state = self.state();
     if state.resources >= MAX_RESOURCES {
-      return Err(Failure::OverBudget);
+      return Err(Failure::TooManyResources);
     }
     state.resources += 1;
     Ok(())

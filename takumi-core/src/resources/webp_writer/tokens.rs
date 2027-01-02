@@ -1441,7 +1441,7 @@ impl Tokens {
   /// Adaptive backward-reference search for predicted residuals: scans the four immediate
   /// neighbors two pixels at a time through noisy spans and wakes hash-chain matching on longer
   /// runs.
-  #[cfg(not(target_arch = "wasm32"))]
+  #[cfg(any(not(target_arch = "wasm32"), feature = "rayon"))]
   #[inline(never)]
   #[optimize(speed)]
   fn stripe_predicted_into(

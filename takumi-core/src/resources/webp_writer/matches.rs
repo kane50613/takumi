@@ -18,7 +18,7 @@ pub(super) struct Matches {
   /// Mask for `earlier` ring buffer when power-of-two, or `usize::MAX` for direct indexing.
   earlier_mask: usize,
   /// Global index of `earlier[0]` when not ring-buffered.
-  #[cfg(not(target_arch = "wasm32"))]
+  #[cfg(any(not(target_arch = "wasm32"), feature = "rayon"))]
   base: usize,
   /// The distance of a copy that reached the format's length limit.
   continuation: usize,
@@ -46,14 +46,14 @@ impl Matches {
   }
 
   pub(super) fn new_in(length: usize, base: usize, max_keys: usize) -> Self {
-    #[cfg(target_arch = "wasm32")]
+    #[cfg(all(target_arch = "wasm32", not(feature = "rayon")))]
     let _ = base;
-    #[cfg(target_arch = "wasm32")]
+    #[cfg(all(target_arch = "wasm32", not(feature = "rayon")))]
     let (earlier_len, earlier_mask) = {
       let len = length.max(1).next_power_of_two().min(Self::MAX_EARLIER);
       (len, len - 1)
     };
-    #[cfg(not(target_arch = "wasm32"))]
+    #[cfg(any(not(target_arch = "wasm32"), feature = "rayon"))]
     let (earlier_len, earlier_mask) = if length > Self::MAX_EARLIER {
       (Self::MAX_EARLIER, Self::MAX_EARLIER - 1)
     } else {
@@ -63,7 +63,7 @@ impl Matches {
       newest: vec![0; length.next_power_of_two().min(max_keys)],
       earlier: vec![0; earlier_len],
       earlier_mask,
-      #[cfg(not(target_arch = "wasm32"))]
+      #[cfg(any(not(target_arch = "wasm32"), feature = "rayon"))]
       base,
       continuation: 0,
       run: 0..0,
@@ -187,9 +187,9 @@ impl Matches {
 
   #[inline(always)]
   pub(super) fn insert(&mut self, key: usize, at: usize) {
-    #[cfg(target_arch = "wasm32")]
+    #[cfg(all(target_arch = "wasm32", not(feature = "rayon")))]
     let slot = at & self.earlier_mask;
-    #[cfg(not(target_arch = "wasm32"))]
+    #[cfg(any(not(target_arch = "wasm32"), feature = "rayon"))]
     let slot = if self.earlier_mask == usize::MAX {
       at - self.base
     } else {
@@ -251,7 +251,7 @@ impl Matches {
       if best >= limit {
         break;
       }
-      #[cfg(not(target_arch = "wasm32"))]
+      #[cfg(any(not(target_arch = "wasm32"), feature = "rayon"))]
       if mask == usize::MAX {
         next = self.earlier[previous - self.base] as usize;
       } else {
@@ -265,7 +265,7 @@ impl Matches {
           if prev_next > previous { 0 } else { prev_next }
         };
       }
-      #[cfg(target_arch = "wasm32")]
+      #[cfg(all(target_arch = "wasm32", not(feature = "rayon")))]
       {
         if previous >= at {
           break;
@@ -361,14 +361,14 @@ impl Matches {
     self.find_in(pixels, at, pixels.len(), width, &[])
   }
 
-  #[cfg(not(target_arch = "wasm32"))]
+  #[cfg(any(not(target_arch = "wasm32"), feature = "rayon"))]
   #[inline(always)]
   pub(super) fn clear_state(&mut self) {
     self.lookahead = None;
     self.continuation = 0;
   }
 
-  #[cfg(not(target_arch = "wasm32"))]
+  #[cfg(any(not(target_arch = "wasm32"), feature = "rayon"))]
   #[optimize(speed)]
   pub(super) fn find_fast(
     &mut self,
