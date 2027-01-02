@@ -39,7 +39,7 @@ impl<'a> SceneEmitter<'a> {
     let visible = self.window.visible_chunks(&chunks, &owners, self.scene);
     let foreign_clip = self
       .window
-      .area
+      .area()
       .and_then(|area| area.transformed(self.base))
       .map(|rect| (rect.left, rect.top, rect.width(), rect.height()));
     let mut conversion = ConversionContext::new(self.scene.properties);
@@ -55,7 +55,7 @@ impl<'a> SceneEmitter<'a> {
       let Some(chunk_window) = visible.window_for(index) else {
         continue;
       };
-      let foreign = self.window.is_foreign(chunk.node.page_top);
+      let foreign = self.window.is_foreign_node(chunk.node);
       if let Some(rect) = foreign_clip
         && foreign != clipped
       {

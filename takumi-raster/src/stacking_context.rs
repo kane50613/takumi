@@ -77,7 +77,7 @@ impl<'s> ScenePaint<'s> {
     window: PageWindow,
   ) -> Result<()> {
     let visible = window.visible_chunks(&self.chunks, &self.owners, self.scene);
-    let foreign_clip = window.area.and_then(|area| area.transformed(space));
+    let foreign_clip = window.area().and_then(|area| area.transformed(space));
     let mut conversion = ConversionContext::new(self.scene.properties);
     let mut painter = ScenePainter {
       scene: self.scene,
@@ -99,7 +99,7 @@ impl<'s> ScenePaint<'s> {
       let Some(chunk_window) = visible.window_for(at) else {
         continue;
       };
-      let foreign = window.is_foreign(chunk.node.page_top);
+      let foreign = window.is_foreign_node(chunk.node);
       if let Some(rect) = foreign_clip
         && foreign != clipped
       {
