@@ -76,11 +76,11 @@ export type PageRulesInput = {
   even?: PageOverrideInput;
 };
 
-/** Explicit dimensions in CSS px (96 dpi). */
-export type Dimensions = { width: number; height: number };
+/** Explicit dimensions in CSS px (96 dpi) or CSS length strings such as `"210mm"`. */
+export type Dimensions = { width: number | string; height: number | string };
 
-/** A single-page viewport. Omitting `height` sizes the page to the content. */
-export type ViewportInput = { width: number; height?: number };
+/** A single-page viewport in CSS px or CSS length strings. Omitting `height` sizes the page to the content. */
+export type ViewportInput = { width: number | string; height?: number | string };
 
 /** A page keyword CSS Paged Media defines, matched case-insensitively. Portrait. */
 export type PageSizeName =
@@ -95,17 +95,23 @@ export type PageSizeName =
   | "legal"
   | "letter";
 
-/** A page size: a preset name or explicit {@link Dimensions}. */
-export type PageSize = PageSizeName | Dimensions;
+/**
+ * A page size: a preset name (`"a4"`, `"letter"`), a CSS `@page` `size` string
+ * (`"letter landscape"`, `"210mm 297mm"`), or explicit {@link Dimensions}.
+ */
+export type PageSize = PageSizeName | (string & {}) | Dimensions;
 
 /**
- * One side of a page margin: a length in CSS px, or `"auto"` to fit the band
- * that draws on that side. `"auto"` never goes below the 37.8 a page starts with, and the
- * left and right sides hold no band, so they land on it.
+ * One side of a page margin: a length in CSS px, a CSS length string (`"2cm"`, `"20mm"`, `"1in"`),
+ * or `"auto"` to fit the band that draws on that side. `"auto"` never goes below the 37.8 a page
+ * starts with, and the left and right sides hold no band, so they land on it.
  */
-export type PageMarginSide = number | "auto";
+export type PageMarginSide = number | "auto" | (string & {});
 
-/** A page margin: one value for all sides, or per-side values (a side left out is `auto`). */
+/**
+ * A page margin: one value for all sides, a CSS `margin` shorthand string
+ * (`"2cm"`, `"1cm 2cm"`, `"auto 20mm"`), or per-side values (a side left out is `"auto"`).
+ */
 export type PageMargin =
   | PageMarginSide
   | {
