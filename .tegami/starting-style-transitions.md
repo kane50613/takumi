@@ -31,3 +31,5 @@ CSS `transition` declarations now animate elements (including `::before`, `::aft
   }
 }
 ```
+
+The Tailwind classes `transition-*`, `duration-*`, `delay-*`, and `ease-*` set these properties.

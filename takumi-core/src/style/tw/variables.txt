@@ -478,6 +478,11 @@ text-wrap		290
 top		11
 transform		71	var($rotate-x, ) var($rotate-y, ) var($rotate-z, ) var($skew-x, ) var($skew-y, )
 transform-origin		56
+transition-behavior		351
+transition-delay		352
+transition-duration		353	var($duration, var(--default-transition-duration))
+transition-property		350
+transition-timing-function		354	var($ease, var(--default-transition-timing-function))
 translate		57	$translate-x $translate-y
 vertical-align		283
 visibility		2
