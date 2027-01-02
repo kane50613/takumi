@@ -12,8 +12,8 @@
   },
   "dependencies": {
     "@base-ui/react": "^1.10.0",
-    "@fontsource-variable/noto-serif": "^5.3.1",
-    "@fontsource/geist-mono": "^5.3.1",
+    "@fontsource-variable/noto-serif": "^6.0.0",
+    "@fontsource/geist-mono": "^6.0.0",
     "@fumapress/blog": "0.2.0",
     "@monaco-editor/react": "^4.7.0",
     "@pierre/highlights": "^0.7.0",
