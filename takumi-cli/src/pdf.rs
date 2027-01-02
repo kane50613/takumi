@@ -22,13 +22,13 @@ use takumi::{
 use takumi_core::{Cache, diagnostics::Warnings, geometry::Size};
 use takumi_pdf::{
   Attachment, AttachmentRelationship, PageLayer, PageOptions, PageRange, PageSceneSink,
-  PageScenesError, PdfDate, PdfError, PdfMetadata, PdfOptions, PdfStandard, Tagging, UncoveredText,
-  render_document as render_pdf, render_page_scenes,
+  PageScenesError, PdfDate, PdfError, PdfMetadata, PdfOptions, PdfStandard, PrintPrep, Tagging,
+  UncoveredText, render_document_with, render_page_scenes,
 };
 
 use crate::{
-  animation::timeline::settled_time_ms,
-  document::Document,
+  animation::timeline::settled_time_for_boxes,
+  document::{BuiltTree, Document},
   image::{ImageFormat, warn_uncovered_characters},
   input::{PagePattern, StagedOutput, UsageError},
   logger::Logger,
@@ -221,20 +221,12 @@ impl PdfFlags {
          bands,
          fonts,
          images,
+         print,
          ..
        },
        _,
        _| {
         let [header, footer] = bands.map(|band| band.map(|document| document.node));
-        let time_ms = match image.at_ms {
-          Some(ms) => ms,
-          None => settled_time_ms(
-            &document,
-            resolved_print_viewport(&document),
-            &fonts,
-            &images,
-          ),
-        };
         let mut options = PdfOptions::builder()
           .document(document.render_options(Viewport::default(), &fonts, images))
           .page(PageOptions::A4)
@@ -243,9 +235,9 @@ impl PdfFlags {
         options.page_ranges = self.pages.map(|ranges| ranges.0);
         options.background_color = Some(self.background.unwrap_or_else(Color::white));
         options.document.lang = document.lang;
-        options.document.time_ms = time_ms;
         options.header = header;
         options.footer = footer;
+        let prep = prepare_pdf_options(&mut options, print, image.at_ms);
 
         Logger::deny_warnings(deny_warnings)?;
         drop(StagedOutput::create(&image.pattern.format_path(1))?);
@@ -268,7 +260,7 @@ impl PdfFlags {
           summary: PageSummaryReport::default(),
         };
 
-        let rendered = render_page_scenes(options, &mut sink);
+        let rendered = render_page_scenes(options, prep, &mut sink);
         crate::logger::print(&warnings);
         rendered.map_err(|error| match error {
           PageScenesError::Pdf(err) => Box::new(err) as Box<dyn Error>,
@@ -602,22 +594,29 @@ fn parse_page_ranges(value: &str) -> Result<PageRanges, String> {
 
 /// Resolves the print viewport used to evaluate `@media print` and page dimensions for PDF
 /// timeline inspection.
-fn resolved_print_viewport(document: &Document) -> Viewport {
-  let default_size = Size {
-    width: PageOptions::A4.width,
-    height: PageOptions::A4.height,
+fn prepare_pdf_options(
+  options: &mut PdfOptions<'_>,
+  print: Option<BuiltTree<PrintPrep>>,
+  at_ms: Option<u64>,
+) -> PrintPrep {
+  let mut prep = match print {
+    Some(built) => {
+      options.document.warnings = built.warnings;
+      options.document.cache = built.cache;
+      built.tree
+    }
+    None => PrintPrep::default(),
   };
-  let initial = Viewport::print_page(default_size);
-  let context = PageContext::default();
-  let sizing = context.sizing(initial);
-  let descriptors =
-    document
-      .stylesheet
-      .page_descriptors(initial, PageKind::First, &PageName::default(), &context);
-  let size = descriptors.size.map_or(default_size, |page_size| {
-    page_size.resolve(default_size, &sizing)
-  });
-  Viewport::print_page(size)
+  match at_ms {
+    Some(ms) => {
+      options.document.time_ms = ms;
+    }
+    None => {
+      options.document.time_ms = 0;
+      prep = prep.with_settle(settled_time_for_boxes);
+    }
+  }
+  prep
 }
 
 /// Parses `--background` as a CSS color.
@@ -635,6 +634,7 @@ impl PdfFlags {
       bands,
       fonts,
       images,
+      print,
       ..
     }: Loaded,
     at_ms: Option<u64>,
@@ -648,15 +648,6 @@ impl PdfFlags {
       .map(AttachmentArg::read)
       .collect::<Result<Vec<_>, _>>()?;
     let [header, footer] = bands.map(|band| band.map(|document| document.node));
-    let time_ms = match at_ms {
-      Some(ms) => ms,
-      None => settled_time_ms(
-        &document,
-        resolved_print_viewport(&document),
-        &fonts,
-        &images,
-      ),
-    };
     let mut options = PdfOptions::builder()
       .document(document.render_options(Viewport::default(), &fonts, images))
       .page(PageOptions::A4)
@@ -666,7 +657,6 @@ impl PdfFlags {
     options.background_color = self.background;
     options.metadata = metadata;
     options.document.lang = document.lang;
-    options.document.time_ms = time_ms;
     options.standard = standard;
     options.tagged = tagged;
     options.attachments = attachments;
@@ -674,9 +664,10 @@ impl PdfFlags {
     options.uncovered_text = self.uncovered_text.into();
     options.header = header;
     options.footer = footer;
+    let prep = prepare_pdf_options(&mut options, print, at_ms);
 
     let warnings = options.document.warnings.clone();
-    let rendered = render_pdf(options);
+    let rendered = render_document_with(options, prep);
 
     crate::logger::print(&warnings);
     let rendered = rendered.map_err(|error| -> Box<dyn Error> {
@@ -974,5 +965,59 @@ mod tests {
     assert!(
       check_page_declaration("margin", "1cm } body { display: none } @page { margin: 1cm").is_err()
     );
+  }
+
+  #[test]
+  fn print_render_uses_one_style_tree_without_missing_assets_and_matches_unprepared_pdf() {
+    use std::path::Path;
+
+    use takumi::prelude::Fonts;
+    use takumi_pdf::{PdfDate, PdfMetadata, render_document};
+    use url::Url;
+
+    use crate::{
+      document::{Document, ImageCache},
+      sandbox::Sandbox,
+      stylesheet::StyleSheetLoader,
+    };
+
+    let root = Path::new(env!("CARGO_MANIFEST_DIR"));
+    let base = Url::from_file_path(root.join("index.html")).unwrap();
+    let sandbox = Sandbox::new([root.to_path_buf()]).unwrap();
+    let mut loader = StyleSheetLoader::new(&sandbox);
+    let html = r#"<!doctype html><html><body style="margin:0"><h1>Report</h1><p>Printed once.</p></body></html>"#;
+    let (document, _) = Document::load(html, base, None, [None, None], &[], &mut loader).unwrap();
+    let mut fonts = Fonts::default();
+    let mut images = ImageCache::default();
+    let mut warnings = Vec::new();
+
+    let print = document
+      .load_print_resources(&mut fonts, &mut images, &sandbox, &mut warnings)
+      .unwrap();
+    assert_eq!(print.style_trees, 1);
+    let images = images.into_images();
+
+    let fixed_date = PdfDate::parse("2026-08-06T00:00:00Z").unwrap();
+    let metadata = PdfMetadata {
+      creation_date: Some(fixed_date),
+      ..PdfMetadata::default()
+    };
+
+    let mut prepared_options = PdfOptions::builder()
+      .document(document.render_options(Viewport::default(), &fonts, images.clone()))
+      .page(PageOptions::A4)
+      .build();
+    prepared_options.metadata = Some(metadata.clone());
+    let prep = prepare_pdf_options(&mut prepared_options, Some(print), None);
+    let with_prebuilt = render_document_with(prepared_options, prep).unwrap();
+
+    let mut baseline_options = PdfOptions::builder()
+      .document(document.render_options(Viewport::default(), &fonts, images))
+      .page(PageOptions::A4)
+      .build();
+    baseline_options.metadata = Some(metadata);
+    let baseline = render_document(baseline_options).unwrap();
+
+    assert_eq!(with_prebuilt.bytes, baseline.bytes);
   }
 }

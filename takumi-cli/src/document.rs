@@ -21,6 +21,7 @@ use takumi_core::{
   layout::{needs::RenderNeeds, tree::Boxes},
   resources::font::FontLoad,
 };
+use takumi_pdf::{PageOptions, PrintPrep};
 use url::Url;
 
 use crate::{
@@ -37,6 +38,7 @@ pub(crate) type Bands<T> = [Option<T>; 2];
 pub(crate) struct BuiltTree<T> {
   pub(crate) tree: T,
   pub(crate) warnings: Warnings,
+  pub(crate) cache: Cache,
   #[cfg(test)]
   pub(crate) style_trees: usize,
 }
@@ -181,12 +183,19 @@ impl Document {
     images: &mut ImageCache,
     sandbox: &Sandbox,
     warnings: &mut Vec<String>,
-  ) -> Result<(), Box<dyn Error>> {
+  ) -> Result<bool, Box<dyn Error>> {
+    let mut loaded_fonts = false;
     let needed = self.resolve_fonts_batch(media, fonts, |fonts, batch| {
-      self.fetch_font_batch(fonts, batch, sandbox, warnings)
+      let count = batch.len();
+      let failed = self.fetch_font_batch(fonts, batch, sandbox, warnings)?;
+      if failed.len() < count {
+        loaded_fonts = true;
+      }
+      Ok(failed)
     })?;
 
-    self.fetch_images(needed, images, sandbox, warnings)
+    self.fetch_images(needed, images, sandbox, warnings)?;
+    Ok(loaded_fonts)
   }
 
   /// Builds the screen box tree and loads any `@font-face` files and images it reaches.
@@ -206,10 +215,35 @@ impl Document {
       |watched, image_snapshot| {
         let options = self.render_options(viewport, watched, image_snapshot);
         let tree_warnings = options.warnings.clone();
+        let cache = options.cache.clone();
         let boxes = options.into_render_tree();
-        (boxes, tree_warnings)
+        let needs = boxes.needs();
+        (boxes, needs, tree_warnings, cache)
       },
-      Boxes::needs,
+    )
+  }
+
+  /// Builds the print box tree and loads any `@font-face` files and images it reaches.
+  pub(crate) fn load_print_resources(
+    &self,
+    fonts: &mut Fonts,
+    images: &mut ImageCache,
+    sandbox: &Sandbox,
+    warnings: &mut Vec<String>,
+  ) -> Result<BuiltTree<PrintPrep>, Box<dyn Error>> {
+    self.load_tree_resources(
+      fonts,
+      images,
+      sandbox,
+      warnings,
+      |watched, image_snapshot| {
+        let mut options = self.render_options(Viewport::default(), watched, image_snapshot);
+        options.lang = self.lang;
+        let tree_warnings = options.warnings.clone();
+        let cache = options.cache.clone();
+        let (prep, needs) = PrintPrep::discover(options, PageOptions::A4);
+        (prep, needs, tree_warnings, cache)
+      },
     )
   }
 
@@ -223,8 +257,7 @@ impl Document {
     images: &mut ImageCache,
     sandbox: &Sandbox,
     warnings: &mut Vec<String>,
-    mut build: impl FnMut(&Fonts, Images) -> (T, Warnings),
-    mut needs_of: impl FnMut(&T) -> RenderNeeds,
+    mut build: impl FnMut(&Fonts, Images) -> (T, RenderNeeds, Warnings, Cache),
   ) -> Result<BuiltTree<T>, Box<dyn Error>> {
     let lookup = FontLoad::default();
     let mut tried_images = HashSet::new();
@@ -233,12 +266,11 @@ impl Document {
 
     loop {
       let watched = lookup.watch(fonts);
-      let (tree, tree_warnings) = build(&watched, images.snapshot());
+      let (tree, needs, tree_warnings, cache) = build(&watched, images.snapshot());
       #[cfg(test)]
       {
         style_trees += 1;
       }
-      let needs = needs_of(&tree);
       let new_images: Vec<String> = needs
         .images
         .into_iter()
@@ -251,6 +283,7 @@ impl Document {
         return Ok(BuiltTree {
           tree,
           warnings: tree_warnings,
+          cache,
           #[cfg(test)]
           style_trees,
         });
@@ -283,6 +316,7 @@ impl Document {
         return Ok(BuiltTree {
           tree,
           warnings: tree_warnings,
+          cache,
           #[cfg(test)]
           style_trees,
         });

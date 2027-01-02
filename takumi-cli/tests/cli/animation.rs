@@ -1379,3 +1379,209 @@ fn contact_sheet_handles_frames_whose_content_height_changes() {
   let png = fs::read(dir.join("sheet.png")).unwrap();
   assert!(png.starts_with(b"\x89PNG"));
 }
+
+#[test]
+fn pdf_and_page_images_settle_fade_inside_content_width_media_query_on_a4() {
+  let dir = TempDir::new("anim-print-media-750");
+  // A4 full width is ~794px, while A4 content width with default 1cm margins is ~719px.
+  // A fade gated on max-width: 750px must still settle in both PDF and page images.
+  let html = r#"<!doctype html>
+<html>
+<head>
+<style>
+  body { margin: 0; }
+  .box { width: 200px; height: 120px; background: #2563eb; }
+  @keyframes fade-in {
+    from { opacity: 0; }
+    to { opacity: 1; }
+  }
+  @media (max-width: 750px) {
+    .box { animation: fade-in 1s linear both; }
+  }
+</style>
+</head>
+<body><div class="box"></div></body>
+</html>"#;
+  fs::write(dir.join("media.html"), html).unwrap();
+
+  let pdf_default = dir.takumi(&[
+    "media.html",
+    "-o",
+    "default.pdf",
+    "--creation-date",
+    "2027-01-01T00:00:00Z",
+  ]);
+  let pdf_zero = dir.takumi(&[
+    "media.html",
+    "-o",
+    "at0.pdf",
+    "--at",
+    "0s",
+    "--creation-date",
+    "2027-01-01T00:00:00Z",
+  ]);
+  let pdf_one = dir.takumi(&[
+    "media.html",
+    "-o",
+    "at1.pdf",
+    "--at",
+    "1s",
+    "--creation-date",
+    "2027-01-01T00:00:00Z",
+  ]);
+  for out in [&pdf_default, &pdf_zero, &pdf_one] {
+    assert!(
+      out.status.success(),
+      "{}",
+      String::from_utf8_lossy(&out.stderr)
+    );
+  }
+  let p_default = fs::read(dir.join("default.pdf")).unwrap();
+  let p_zero = fs::read(dir.join("at0.pdf")).unwrap();
+  let p_one = fs::read(dir.join("at1.pdf")).unwrap();
+  assert_ne!(
+    p_default, p_zero,
+    "PDF should settle fade inside max-width: 750px"
+  );
+  assert_eq!(p_default, p_one, "PDF should match t=1s settled fade");
+
+  let img_default = dir.takumi(&["media.html", "-o", "default-p%d.png"]);
+  let img_zero = dir.takumi(&["media.html", "-o", "at0-p%d.png", "--at", "0s"]);
+  let img_one = dir.takumi(&["media.html", "-o", "at1-p%d.png", "--at", "1s"]);
+  for out in [&img_default, &img_zero, &img_one] {
+    assert!(
+      out.status.success(),
+      "{}",
+      String::from_utf8_lossy(&out.stderr)
+    );
+  }
+  let i_default = fs::read(dir.join("default-p1.png")).unwrap();
+  let i_zero = fs::read(dir.join("at0-p1.png")).unwrap();
+  let i_one = fs::read(dir.join("at1-p1.png")).unwrap();
+  assert_ne!(
+    i_default, i_zero,
+    "page image should settle fade inside max-width: 750px"
+  );
+  assert_eq!(
+    i_default, i_one,
+    "page image should match t=1s settled fade"
+  );
+}
+
+#[test]
+fn pdf_and_page_images_settle_animated_header_over_static_page() {
+  let dir = TempDir::new("anim-print-header");
+  let page_html = r#"<!doctype html>
+<html>
+<body style="margin:0"><p>Static page body</p></body>
+</html>"#;
+  let header_html = r#"<style>
+  @keyframes header-fade {
+    from { opacity: 0; }
+    to { opacity: 1; }
+  }
+  .hdr {
+    width: 100%;
+    height: 24px;
+    background: #dc2626;
+    animation: header-fade 1s linear both;
+  }
+</style>
+<div class="hdr"></div>"#;
+  fs::write(dir.join("page.html"), page_html).unwrap();
+  fs::write(dir.join("header.html"), header_html).unwrap();
+
+  let pdf_default = dir.takumi(&[
+    "page.html",
+    "--header",
+    "header.html",
+    "-o",
+    "default.pdf",
+    "--creation-date",
+    "2027-01-01T00:00:00Z",
+  ]);
+  let pdf_zero = dir.takumi(&[
+    "page.html",
+    "--header",
+    "header.html",
+    "-o",
+    "at0.pdf",
+    "--at",
+    "0s",
+    "--creation-date",
+    "2027-01-01T00:00:00Z",
+  ]);
+  let pdf_one = dir.takumi(&[
+    "page.html",
+    "--header",
+    "header.html",
+    "-o",
+    "at1.pdf",
+    "--at",
+    "1s",
+    "--creation-date",
+    "2027-01-01T00:00:00Z",
+  ]);
+  for out in [&pdf_default, &pdf_zero, &pdf_one] {
+    assert!(
+      out.status.success(),
+      "{}",
+      String::from_utf8_lossy(&out.stderr)
+    );
+  }
+  let p_default = fs::read(dir.join("default.pdf")).unwrap();
+  let p_zero = fs::read(dir.join("at0.pdf")).unwrap();
+  let p_one = fs::read(dir.join("at1.pdf")).unwrap();
+  assert_ne!(
+    p_default, p_zero,
+    "PDF should settle animated --header over static page"
+  );
+  assert_eq!(
+    p_default, p_one,
+    "PDF with animated --header should match t=1s"
+  );
+
+  let img_default = dir.takumi(&[
+    "page.html",
+    "--header",
+    "header.html",
+    "-o",
+    "default-p%d.png",
+  ]);
+  let img_zero = dir.takumi(&[
+    "page.html",
+    "--header",
+    "header.html",
+    "-o",
+    "at0-p%d.png",
+    "--at",
+    "0s",
+  ]);
+  let img_one = dir.takumi(&[
+    "page.html",
+    "--header",
+    "header.html",
+    "-o",
+    "at1-p%d.png",
+    "--at",
+    "1s",
+  ]);
+  for out in [&img_default, &img_zero, &img_one] {
+    assert!(
+      out.status.success(),
+      "{}",
+      String::from_utf8_lossy(&out.stderr)
+    );
+  }
+  let i_default = fs::read(dir.join("default-p1.png")).unwrap();
+  let i_zero = fs::read(dir.join("at0-p1.png")).unwrap();
+  let i_one = fs::read(dir.join("at1-p1.png")).unwrap();
+  assert_ne!(
+    i_default, i_zero,
+    "page image should settle animated --header over static page"
+  );
+  assert_eq!(
+    i_default, i_one,
+    "page image with animated --header should match t=1s"
+  );
+}
