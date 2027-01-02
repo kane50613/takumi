@@ -1736,54 +1736,71 @@ impl Tokens {
       return;
     }
 
-    let single = !THOROUGH || codes.len() == 1;
-    let mut place = if single {
-      None
+    let [green, red, blue, alpha, distances] = &codes[0];
+    let mut pending = bits.pending;
+    let mut count = bits.count;
+    let out = &mut bits.output;
+
+    macro_rules! put64 {
+      ($word:expr, $nbits:expr) => {{
+        let w: u64 = $word;
+        let c: u32 = $nbits;
+        pending |= w << count;
+        let total = count + c;
+        if total >= 64 {
+          out.extend_from_slice(&pending.to_le_bytes());
+          pending = w >> (64 - count);
+          count = total - 64;
+        } else {
+          count = total;
+        }
+      }};
+    }
+
+    macro_rules! put_lit {
+      ($r:expr, $g:expr, $b:expr, $a:expr) => {{
+        let gl = u32::from(green.lengths[usize::from($g)]);
+        let rl = u32::from(red.lengths[usize::from($r)]);
+        let bl = u32::from(blue.lengths[usize::from($b)]);
+        let al = u32::from(alpha.lengths[usize::from($a)]);
+        let gr =
+          u32::from(green.codes[usize::from($g)]) | (u32::from(red.codes[usize::from($r)]) << gl);
+        let ba =
+          u32::from(blue.codes[usize::from($b)]) | (u32::from(alpha.codes[usize::from($a)]) << bl);
+        let grl = gl + rl;
+        put64!(u64::from(gr) | (u64::from(ba) << grl), grl + bl + al);
+      }};
+    }
+
+    if lit_only {
+      for &[r, g, b, a] in &self.literals {
+        put_lit!(r, g, b, a);
+      }
     } else {
-      Some((Place::new(width, block), &map[..]))
-    };
-
-    for &token in &self.tokens {
-      let group = if let Some((place, squares)) = place.as_mut() {
-        while place.row >= block {
-          place.row -= block;
-          *squares = &squares[stride..];
-        }
-        let group = usize::from(squares[place.square()][1]);
-        place.advance(token.length());
-        group
-      } else {
-        0
-      };
-      let [green, red, blue, alpha, distances] = &codes[group];
-
-      match token {
-        Token::Cached(index) => bits.symbol(green, CACHE_BASE + usize::from(index)),
-        Token::Literal([r, g, b, a]) => {
-          // Two codes of at most 15 bits fit in one write.
-          for (first, second, low, high) in [(green, red, g, r), (blue, alpha, b, a)] {
-            let low = usize::from(low);
-            let high = usize::from(high);
-            let shift = u32::from(first.lengths[low]);
-            bits.write(
-              u32::from(first.codes[low]) | (u32::from(second.codes[high]) << shift),
-              shift + u32::from(second.lengths[high]),
-            );
+      for &token in &self.tokens {
+        match token {
+          Token::Cached(index) => {
+            let s = CACHE_BASE + usize::from(index);
+            put64!(u64::from(green.codes[s]), u32::from(green.lengths[s]));
           }
-        }
-        Token::Copy { length, distance } => {
-          for (code, number, offset) in [
-            (green, usize::from(length), LEVELS),
-            (distances, distance as usize, 0),
-          ] {
-            let (symbol, count, value) = run_symbol(number);
-
-            bits.symbol(code, symbol + offset);
-            bits.write(value, count);
+          Token::Literal([r, g, b, a]) => put_lit!(r, g, b, a),
+          Token::Copy { length, distance } => {
+            let (sym, cnt, val) = run_symbol(usize::from(length));
+            let s = sym + LEVELS;
+            let sl = u32::from(green.lengths[s]);
+            put64!(u64::from(green.codes[s]) | (u64::from(val) << sl), sl + cnt);
+            let (sym, cnt, val) = run_symbol(distance as usize);
+            let dl = u32::from(distances.lengths[sym]);
+            put64!(
+              u64::from(distances.codes[sym]) | (u64::from(val) << dl),
+              dl + cnt
+            );
           }
         }
       }
     }
+    bits.pending = pending;
+    bits.count = count;
   }
 
   #[inline(never)]

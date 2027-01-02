@@ -203,7 +203,7 @@ impl Palette {
       })
       .collect();
 
-    if green_explains(&steps) {
+    if green_explains(&steps).0 {
       subtract_green(&mut steps, bits);
     }
     bits.write(0b111, 3);
@@ -247,17 +247,22 @@ pub(super) fn difference(pixel: Pixel, other: Pixel) -> Pixel {
 }
 
 /// Whether residuals of red and blue are smaller as differences from green, by a sample.
+#[cfg_attr(target_arch = "wasm32", inline(never))]
 #[optimize(speed)]
-pub(super) fn green_explains(residuals: &[Pixel]) -> bool {
+pub(super) fn green_explains(residuals: &[Pixel]) -> (bool, u16) {
   const SAMPLE: usize = 1 << 16;
   let (mut plain, mut less_green) = (0_u32, 0_u32);
+  let (mut sampled, mut zero) = (0_u32, 0_u32);
 
-  for &[red, green, blue, _] in residuals.iter().step_by(residuals.len().div_ceil(SAMPLE)) {
+  for &[red, green, blue, alpha] in residuals.iter().step_by(residuals.len().div_ceil(SAMPLE)) {
+    sampled += 1;
+    zero += u32::from((red | green | blue | alpha) == 0);
     plain += size_of_level(red) + size_of_level(blue);
     less_green += size_of_level(red.wrapping_sub(green)) + size_of_level(blue.wrapping_sub(green));
   }
 
-  less_green < plain
+  let zero_per_mille = (zero * 1000).checked_div(sampled).unwrap_or(0) as u16;
+  (less_green < plain, zero_per_mille)
 }
 
 pub(super) fn subtract_green(pixels: &mut [Pixel], bits: &mut Bits) {
@@ -462,6 +467,23 @@ pub(super) fn subtract_predictions(pixels: &[Pixel], width: usize, modes: &[Pixe
   for column in 1..width {
     out[column] =
       array::from_fn(|channel| pixels[column][channel].wrapping_sub(pixels[column - 1][channel]));
+  }
+
+  if !THOROUGH {
+    #[inline(never)]
+    #[optimize(speed)]
+    fn subtract_above(dst: &mut [u8], src: &[u8], above: &[u8]) {
+      let n = dst.len().min(src.len()).min(above.len());
+      for ((d, &s), &a) in dst[..n].iter_mut().zip(&src[..n]).zip(&above[..n]) {
+        *d = s.wrapping_sub(a);
+      }
+    }
+    subtract_above(
+      out[width..].as_flattened_mut(),
+      pixels[width..].as_flattened(),
+      pixels[..pixels.len() - width].as_flattened(),
+    );
+    return out;
   }
 
   let compute_row = |row: usize, dst: &mut [Pixel]| {

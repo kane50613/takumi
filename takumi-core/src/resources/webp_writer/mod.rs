@@ -346,7 +346,8 @@ impl Trial {
     bits.picture(&modes, stride.min(modes.len()));
     let mut pixels = subtract_predictions(pixels, width, &modes);
 
-    if green_explains(&pixels) {
+    let (use_green, zero_per_mille) = green_explains(&pixels);
+    if use_green {
       subtract_green(&mut pixels, &mut bits);
     }
     if by_block && let Some(factors) = color_factors(&pixels, width, fast) {
@@ -380,6 +381,25 @@ impl Trial {
         }
       }
       return Self::new_with(bits, &pixels, width, true);
+    }
+    if pixels.len() >= 131_072
+      && zero_per_mille < 450
+      && let Some(sample) = Tokens::sample_repeats(&pixels, width)
+      && !sample.has_repeats()
+      && sample.neighbor_per_mille < 200
+    {
+      if sample.neighbor_per_mille < 60 && sample.hash_extra_per_mille < 40 {
+        return Self {
+          bits,
+          width,
+          tokens: Tokens::from_literals(pixels),
+        };
+      }
+      return Self {
+        bits,
+        width,
+        tokens: Tokens::from_neighbors(&pixels, width),
+      };
     }
     Self::new(bits, &pixels, width)
   }
