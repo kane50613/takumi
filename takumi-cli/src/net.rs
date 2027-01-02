@@ -85,8 +85,9 @@ pub(crate) enum NetPolicy {
   Closed,
   /// Only public IP addresses are reachable (loopback, private, link-local, etc. are blocked).
   PublicOnly,
-  /// Public IP addresses plus the specific non-public host the user passed on the command line.
-  PublicAndHost(String),
+  /// Public IP addresses plus the local host the user passed on the command line, at the
+  /// addresses it had then, so a name that changes its address later reaches nothing else.
+  PublicAndHost(String, Vec<IpAddr>),
 }
 
 impl NetPolicy {
@@ -96,32 +97,29 @@ impl NetPolicy {
   /// allowed while other non-public addresses remain blocked. Link-local and cloud metadata
   /// addresses are never allowed, even as the input URL.
   pub(crate) fn for_input_url(url: &Url) -> Self {
-    let Some(host) = normalized_host(url) else {
+    let Some(name) = url.host_str() else {
       return Self::PublicOnly;
     };
+    let host = normalize_host(name);
 
     if let Ok(ip) = host.parse::<IpAddr>() {
       return if is_public_ip(ip) || is_always_blocked_ip(ip) {
         Self::PublicOnly
       } else {
-        Self::PublicAndHost(host)
+        Self::PublicAndHost(host, vec![ip])
       };
     }
 
     let port = url.port_or_known_default().unwrap_or(80);
-    if let Ok(addrs) = (host.as_str(), port).to_socket_addrs() {
-      let mut has_local = false;
-      for addr in addrs {
-        if is_always_blocked_ip(addr.ip()) {
-          return Self::PublicOnly;
-        }
-        if !is_public_ip(addr.ip()) {
-          has_local = true;
-        }
-      }
-      if has_local {
-        return Self::PublicAndHost(host);
-      }
+    // Resolved as written, since the final dot of a name keeps search domains out.
+    let addresses = (name, port)
+      .to_socket_addrs()
+      .map(|addresses| addresses.map(|address| address.ip()).collect::<Vec<_>>())
+      .unwrap_or_default();
+    let is_local = |ip: &IpAddr| !is_public_ip(*ip) && !is_always_blocked_ip(*ip);
+
+    if !addresses.is_empty() && addresses.iter().all(is_local) {
+      return Self::PublicAndHost(host, addresses);
     }
 
     Self::PublicOnly
@@ -132,10 +130,12 @@ impl NetPolicy {
   }
 
   fn allows_local_host(&self, host: &str) -> bool {
-    match self {
-      Self::PublicAndHost(allowed) => strip_brackets(host).eq_ignore_ascii_case(allowed),
-      Self::Closed | Self::PublicOnly => false,
-    }
+    matches!(self, Self::PublicAndHost(allowed, _) if normalize_host(host) == *allowed)
+  }
+
+  fn allows_local_address(&self, host: &str, ip: IpAddr) -> bool {
+    self.allows_local_host(host)
+      && matches!(self, Self::PublicAndHost(_, addresses) if addresses.contains(&ip))
   }
 }
 
@@ -362,11 +362,12 @@ impl Resolver for SafeResolver {
     }
 
     let host = uri.host().unwrap_or_default();
-    let host_allowed = self.policy.allows_local_host(host);
 
     for addr in &addrs {
       let ip = addr.ip();
-      if is_always_blocked_ip(ip) || (!is_public_ip(ip) && !host_allowed) {
+      if is_always_blocked_ip(ip)
+        || (!is_public_ip(ip) && !self.policy.allows_local_address(host, ip))
+      {
         return Err(ureq::Error::Io(io::Error::new(
           io::ErrorKind::PermissionDenied,
           format!("{BLOCKED_PREFIX}{ip}"),
@@ -446,8 +447,14 @@ fn map_read_error(error: io::Error, timeout: Duration) -> Failure {
 }
 
 fn normalized_host(url: &Url) -> Option<String> {
-  let host = url.host_str()?;
-  Some(strip_brackets(host).to_ascii_lowercase())
+  url.host_str().map(normalize_host)
+}
+
+/// `host` as it is compared: lower case, without brackets or the dot of a fully qualified name.
+fn normalize_host(host: &str) -> String {
+  strip_brackets(host)
+    .trim_end_matches('.')
+    .to_ascii_lowercase()
 }
 
 fn strip_brackets(host: &str) -> &str {
@@ -629,6 +636,31 @@ mod tests {
   }
 
   #[test]
+  fn a_local_input_is_allowed_at_its_own_address_only() {
+    let url = Url::parse("http://localhost:3000/").unwrap();
+    let policy = NetPolicy::for_input_url(&url);
+    let local = IpAddr::V4(Ipv4Addr::LOCALHOST);
+    let other = IpAddr::V4(Ipv4Addr::new(10, 0, 0, 1));
+
+    assert!(policy.allows_local_address("localhost", local));
+    assert!(policy.allows_local_address("LOCALHOST.", local));
+    assert!(!policy.allows_local_address("localhost", other));
+    assert!(!policy.allows_local_address("example.com", local));
+  }
+
+  #[test]
+  fn a_name_of_this_machine_with_a_final_dot_is_local() {
+    let client = NetClient::with_proxy(NetPolicy::PublicOnly, REQUEST_TIMEOUT, None);
+
+    for raw in ["http://localhost./", "http://app.localhost./"] {
+      assert!(matches!(
+        client.check(&Url::parse(raw).unwrap()),
+        Err(Failure::BlockedAddress(_))
+      ));
+    }
+  }
+
+  #[test]
   fn link_local_and_metadata_are_never_allowed_even_as_input() {
     for raw in [
       "http://169.254.169.254/latest/meta-data/",
@@ -754,7 +786,7 @@ mod tests {
 
     let url = Url::parse(&format!("http://{addr}/slow")).unwrap();
     let client = NetClient::with_proxy(
-      NetPolicy::PublicAndHost("127.0.0.1".into()),
+      NetPolicy::PublicAndHost("127.0.0.1".into(), vec![IpAddr::V4(Ipv4Addr::LOCALHOST)]),
       Duration::from_millis(150),
       None,
     );
