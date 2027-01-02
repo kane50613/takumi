@@ -5,7 +5,7 @@ description: Node fields, units, and every supported CSS property.
 
 ## Node Types
 
-Every node is a `container`, `text`, or `image`. A tree is plain JSON. Fonts, images, and output options go to `render`.
+Every node is a `container`, `text`, or `image` (`ContainerNode | TextNode | ImageNode`). `RenderInput` accepts JSX (`ReactNode`), an HTML string, or a `Node` tree. A tree is plain JSON. Fonts, images, and output options go to `render`.
 
 All nodes accept these fields.
 
@@ -123,7 +123,7 @@ Unsupported properties typically warn. Vendor-prefixed properties and properties
 
 Use [`onWarning`](/docs/reference/render#collect-warnings) to collect warnings for a render. To see dropped declarations, including those that did not warn, inspect `ignoredDeclarations` in [a paint tree](/docs/paint) or run [`takumi paint`](/docs/cli/paint#write-json).
 
-Every property takes `initial`, `inherit`, `unset`, `revert`, `revert-layer`, and `revert-rule`. `all` takes them too. `--custom` properties work with `var()`. Vendor prefixes are stripped, so `WebkitMaskImage` is `maskImage`.
+Every property takes `initial`, `inherit`, `unset`, `revert`, `revert-layer`, and `revert-rule`. `all` takes them too. `--custom` properties work with `var()`. Vendor prefixes are stripped, so `WebkitMaskImage` is `maskImage`. Color properties accept named colors, hex, `rgb()`, `hsl()`, `hwb()`, `lab()`, `lch()`, `oklab()`, `oklch()`, `color()`, `light-dark()`, `currentColor`, and `color-mix()`.
 
 ### Layout & display
 
@@ -141,7 +141,7 @@ Every property takes `initial`, `inherit`, `unset`, `revert`, `revert-layer`, an
 | `overflowInline`, `overflowBlock`                                    | `visible`, `clip`, `hidden`, `auto`, `scroll`                                                                                                                                                                                                                                                                                                             |
 | `objectFit`                                                          | `fill`, `contain`, `cover`, `scale-down`, `none`                                                                                                                                                                                                                                                                                                          |
 | `objectPosition`                                                     | Supported                                                                                                                                                                                                                                                                                                                                                 |
-| `boxSizing`                                                          | `border-box` (default, unlike browsers), `content-box`                                                                                                                                                                                                                                                                                                    |
+| `boxSizing`                                                          | `border-box` (default, unlike browsers; see [browser reset](/docs/styles#differences-from-a-browser)), `content-box`                                                                                                                                                                                                                                      |
 | `visibility`                                                         | `visible`, `hidden`, `collapse`                                                                                                                                                                                                                                                                                                                           |
 | `contain`                                                            | `none`, `content` (= `layout style paint`), or a space-separated combination of `layout`, `style`, `paint` in any order, without duplicates <sup>2</sup>                                                                                                                                                                                                  |
 | `container` (`containerName`, `containerType`)                       | `containerType` is `normal`, `size`, or `inline-size`, for `@container`                                                                                                                                                                                                                                                                                   |

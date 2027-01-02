@@ -4,7 +4,7 @@ description: Return a rendered image from an HTTP route.
 ---
 
 ```tsx twoslash
-import { ImageResponse } from "takumi-js/response";
+import { ImageResponse } from "takumi-js";
 
 Bun.serve({
   routes: {
@@ -41,7 +41,7 @@ It takes every [`render()` option](/docs/reference/render#options), and these:
 Takumi sets no cache headers. Add your own.
 
 ```tsx twoslash
-import { ImageResponse } from "takumi-js/response";
+import { ImageResponse } from "takumi-js";
 
 const response = new ImageResponse(<div>Hello</div>, {
   headers: { "Cache-Control": "public, max-age=3600" }, // [!code highlight]
@@ -56,7 +56,7 @@ const response = new ImageResponse(<div>Hello</div>, {
 </Callout>
 
 ```tsx twoslash
-import { ImageResponse } from "takumi-js/response";
+import { ImageResponse } from "takumi-js";
 
 async function handler() {
   const response = new ImageResponse(<div>Hello</div>);
@@ -79,8 +79,8 @@ A character no font covers only logs a [warning](/docs/font-loading#what-a-rende
 All responses share one renderer by default, so loaded fonts [stay loaded](/docs/font-loading#reusing-fonts-across-renders). Pass your own to set its [cache size](/docs/caching#set-a-renderers-cache-size) or [register fonts up front](/docs/font-loading#preloading-with-registerfont).
 
 ```tsx twoslash
+import { ImageResponse } from "takumi-js";
 import { Renderer } from "takumi-js/node";
-import { ImageResponse } from "takumi-js/response";
 
 const renderer = new Renderer({ cache: { maxBytes: 256 * 1024 * 1024 } });
 const response = new ImageResponse(<div>Hello</div>, { renderer }); // [!code highlight]

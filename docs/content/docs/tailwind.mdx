@@ -12,7 +12,16 @@ const image = await render(<div tw="bg-blue-500 p-4 text-white text-2xl">Hello</
 await Bun.write("out.png", image);
 ```
 
-Use arbitrary values like `w-[18rem]` and `bg-(--brand)` alongside built-in classes. The [utility table](https://github.com/kane50613/takumi/blob/master/takumi-core/src/style/tw/utilities.txt) lists the names and prefixes Takumi reads from Tailwind 4.
+Use arbitrary values like `w-[18rem]` and `bg-(--brand)` alongside built-in classes. The [utility table](https://github.com/kane50613/takumi/blob/master/takumi-core/src/style/tw/utilities.txt) lists every name and prefix Takumi reads from Tailwind 4.
+
+| Class          | Resulting CSS                                                         |
+| :------------- | :-------------------------------------------------------------------- |
+| `h-screen`     | `height: 100vh`                                                       |
+| `h-full`       | `height: 100%`                                                        |
+| `break-all`    | `word-break: break-all`                                               |
+| `break-words`  | `overflow-wrap: break-word`                                           |
+| `text-wrap`    | `text-wrap: wrap` (also `text-nowrap`, `text-balance`, `text-pretty`) |
+| `leading-none` | `line-height: 1`                                                      |
 
 To put space or a border between children, add `space-*` or `divide-*` to their parent. Both apply to every child except the last.
 
@@ -133,7 +142,7 @@ Tokens follow the normal cascade, so a media query or selector can override them
 For full Tailwind, compile it yourself and pass the result to `css`. With Vite:
 
 ```tsx
-import { ImageResponse } from "takumi-js/response";
+import { ImageResponse } from "takumi-js";
 import stylesheet from "./global.css?inline"; // [!code highlight]
 
 export function GET() {
