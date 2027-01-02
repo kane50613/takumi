@@ -49,7 +49,7 @@ export interface FromJsxOptions extends WarningOptions {
   /**
    * Style presets replacing Chromium's defaults, or `false` for none.
    *
-   * @deprecated Write a style sheet instead, such as `* { all: unset }` for no defaults.
+   * @deprecated Write a style sheet instead, such as `@layer base { h1 { margin: 0 } }`.
    */
   defaultStyles?: typeof defaultStylePresets | false;
   /**

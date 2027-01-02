@@ -8,10 +8,22 @@ packages:
 
 The `defaultStyles` option of `jsx` and `fromJsx()` and the exported `defaultStylePresets` still work and go away in v3. Your own CSS wins over the browser defaults of an element, so a rule does the same.
 
-```tsx
-// Before
-await render(<Card />, { jsx: { defaultStyles: false } });
+#### Migration
 
-// After
-await render(<Card />, { css: "* { all: unset }" });
+Change the elements you use. In the `base` layer, `tw` classes still win.
+
+```diff
+- await render(<Card />, { jsx: { defaultStyles: { ...defaultStylePresets, h1: { margin: 0 } } } });
++ await render(<Card />, { css: "@layer base { h1 { margin: 0 } }" });
+```
+
+For no defaults at all, as `defaultStyles: false` gives:
+
+```css
+@layer base {
+  :not(img, svg, svg *) {
+    all: unset;
+    unicode-bidi: normal;
+  }
+}
 ```
