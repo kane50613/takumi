@@ -12,6 +12,7 @@ pub(super) mod property_value;
 mod style;
 #[cfg(test)]
 mod tests;
+mod unsupported;
 mod wide_keyword;
 
 pub use block::*;
@@ -24,4 +25,5 @@ pub(crate) use property_id::*;
 pub(crate) use property_mask::PropertyMask;
 pub use property_table::*;
 pub use style::*;
+pub(crate) use unsupported::*;
 pub(crate) use wide_keyword::*;
