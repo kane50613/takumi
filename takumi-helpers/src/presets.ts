@@ -9,6 +9,7 @@ type PresetEntry = { tag: string; style: Record<string, unknown>; count: number 
 
 const presetRegistry = new WeakMap<object, PresetEntry>();
 
+/** @deprecated Override the defaults of an element in a style sheet instead. */
 export const defaultStylePresets: Partial<Record<keyof JSX.IntrinsicElements, CSSProperties>> =
   Object.fromEntries(
     Object.entries(groups).flatMap(([tags, style]) => {
