@@ -1,7 +1,7 @@
 {
   "name": "@takumi-rs/cli",
   "version": "0.4.11",
-  "description": "Renders HTML and CSS to images, SVG, and PDF from the command line.",
+  "description": "Renders HTML with CSS, SVG, or a URL to PNG, JPEG, WebP, SVG, and PDF from the command line without a browser.",
   "keywords": [
     "cli",
     "css",
@@ -30,7 +30,8 @@
     "takumi": "bin/takumi.js"
   },
   "files": [
-    "bin"
+    "bin",
+    "CSS.md"
   ],
   "type": "module",
   "publishConfig": {
@@ -39,7 +40,8 @@
   },
   "scripts": {
     "prepublishOnly": "bun ../../scripts/license.mts",
-    "typecheck": "bun check"
+    "typecheck": "bun check",
+    "prepack": "bun ../../scripts/generate-css-docs.mts --copy ."
   },
   "devDependencies": {
     "@types/bun": "catalog:"

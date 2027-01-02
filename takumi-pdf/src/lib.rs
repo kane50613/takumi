@@ -204,7 +204,11 @@ pub use crate::options::{
   PageOptions, PageOverride, PageRange, PageRules, PdfDate, PdfError, PdfMetadata, PdfOptions,
   PdfStandard, Tagging, UncoveredText, XmpProperty, XmpSchema,
 };
+#[cfg(feature = "page-scenes")]
+pub use crate::page::{PageLayer, PageSceneSink, PageScenesError, render_page_scenes};
 pub use crate::rects::PageRect;
+#[cfg(feature = "page-scenes")]
+pub use crate::tree::PrintPrep;
 use crate::{
   counters::substitute_counter_characters,
   document::DocumentState,
@@ -212,7 +216,7 @@ use crate::{
   glyph::Uncovered,
   interactive::{Interactive, PageSummary, add_link_annotations, xyz_destination},
   options::{PT_PER_PX, PageSelection},
-  page::{PageBands, PageDrawing, PagePlan, band_viewport},
+  page::{PageBands, PageDrawing, PagePlan, PdfPageSink, band_viewport},
   paint::paint_page_background,
   tree::{PreparedTree, TreeInputs, fill_root},
   window::{ContentWindow, Window},
@@ -239,7 +243,10 @@ pub fn measure(
 ) -> Result<MeasuredSize, PdfError> {
   let node = take(&mut document.node);
   let viewport = measured_viewport(&document, page);
-  let inputs = TreeInputs { document };
+  let inputs = TreeInputs {
+    document,
+    prep: tree::PrintPrep::default(),
+  };
   let tree = match page {
     Some(_) => inputs.prepare_band(&node, 999, 999, viewport)?,
     None => inputs.prepare(node, viewport)?,
@@ -284,7 +291,13 @@ pub fn render(options: PdfOptions<'_>) -> Result<Vec<u8>, PdfError> {
 /// what was written when this fails. With the `rayon` feature, pages after the first also wait
 /// until they are compressed, up to 1 MiB of them.
 pub fn render_to(options: PdfOptions<'_>, writer: &mut dyn Write) -> Result<(), PdfError> {
-  write_settling(options, false, SETTLED_PAGES, writer)?;
+  write_settling(
+    options,
+    false,
+    SETTLED_PAGES,
+    writer,
+    tree::PrintPrep::default(),
+  )?;
   Ok(())
 }
 
@@ -305,6 +318,22 @@ pub fn render_document(options: PdfOptions<'_>) -> Result<RenderedPdf, PdfError>
   render_settling(options, true, SETTLED_PAGES)
 }
 
+/// Renders a PDF and reports its layout, reusing an optional prebuilt print box tree and settling
+/// animations on the styled trees built for the document.
+#[cfg(feature = "page-scenes")]
+pub fn render_document_with(
+  options: PdfOptions<'_>,
+  prep: tree::PrintPrep,
+) -> Result<RenderedPdf, PdfError> {
+  let mut bytes = Vec::new();
+  let (page_count, rects) = write_settling(options, true, SETTLED_PAGES, &mut bytes, prep)?;
+  Ok(RenderedPdf {
+    bytes,
+    page_count,
+    rects,
+  })
+}
+
 /// [`render`] with `settle`, given the layout, saying how many of the first pages of a document
 /// that streams are safe to draw.
 fn render_settling(
@@ -313,7 +342,13 @@ fn render_settling(
   settle: Settle<'_>,
 ) -> Result<RenderedPdf, PdfError> {
   let mut bytes = Vec::new();
-  let (page_count, rects) = write_settling(options, collect_rects, settle, &mut bytes)?;
+  let (page_count, rects) = write_settling(
+    options,
+    collect_rects,
+    settle,
+    &mut bytes,
+    tree::PrintPrep::default(),
+  )?;
   Ok(RenderedPdf {
     bytes,
     page_count,
@@ -327,14 +362,16 @@ fn write_settling(
   collect_rects: bool,
   settle: Settle<'_>,
   writer: &mut dyn Write,
+  prep: tree::PrintPrep,
 ) -> Result<(usize, Vec<PageRect>), PdfError> {
   let attachments = take(&mut options.attachments);
   let mut pdf = open_document(&mut options, attachments, writer)?;
   let tagged = options.writes_structure();
   let lang = options.document.lang;
   let node = take(&mut options.document.node);
-  let inputs = TreeInputs {
+  let mut inputs = TreeInputs {
     document: options.document,
+    prep,
   };
   let uncovered = Uncovered::new(
     options.uncovered_text,
@@ -353,9 +390,11 @@ fn write_settling(
         page_ranges: options.page_ranges.as_deref(),
       };
       let plan = PageDrawing {
-        pdf: &mut pdf,
-        inputs: &inputs,
-        state: &mut state,
+        sink: PdfPageSink {
+          pdf: &mut pdf,
+          state: &mut state,
+        },
+        inputs: &mut inputs,
         background: options.background_color,
       }
       .render(page, bands, node, structural, settle)?;
@@ -366,7 +405,11 @@ fn write_settling(
       // A viewport render is one page, so the ranges only have page 1 to keep.
       PageSelection::resolve(options.page_ranges.as_deref(), 1)?;
       let viewport = measured_viewport(&inputs.document, None);
-      let content = inputs.prepare(node, viewport)?;
+      let content = inputs.with_settled(
+        node,
+        |inputs, node| inputs.prepare(node, viewport),
+        |content, trees| trees.push(&content.scene.boxes),
+      )?;
       let page = SinglePage::compose(
         &mut pdf,
         content,
@@ -516,6 +559,7 @@ impl SinglePage {
         ),
         translate: Point::ZERO,
         window: Window::default(),
+        background_bleed: 0.0,
         artifact: false,
       },
     );

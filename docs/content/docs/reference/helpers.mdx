@@ -53,7 +53,7 @@ You only need helpers to build trees or load fonts yourself. `render` and `Image
 | `fr(1)`                | `1fr`              |
 | `rgba(0, 0, 0, 0.5)`   | `rgb(0 0 0 / 0.5)` |
 
-`rem` is 16px in a node tree, whatever the outermost node sets. See [Units](/docs/reference#units).
+`rem` is 16px in a node tree, whatever the outermost node sets. See [Units](/docs/reference/css-properties#units).
 
 ## Parsing templates
 
@@ -66,7 +66,7 @@ You only need helpers to build trees or load fonts yourself. `render` and `Image
 
 | `FromJsxOptions` field    | Default               | Effect                                                               |
 | :------------------------ | :-------------------- | :------------------------------------------------------------------- |
-| `defaultStyles`           | `defaultStylePresets` | Element default style presets, or `false` to omit browser defaults.  |
+| `defaultStyles`           | `defaultStylePresets` | Deprecated. Use a style sheet.                                       |
 | `tailwindClassesProperty` | `"tw"`                | JSX prop name read for Tailwind classes (for example `"className"`). |
 | `onWarning`               | none                  | Receives warnings raised during JSX conversion.                      |
 

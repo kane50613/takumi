@@ -67,8 +67,20 @@ takumi promo.html -o sheet.png --sheet
 ```
 
 - `.webp` stays a still image unless you pass `--fps`, `--duration`, `--from`, or `--to`.
-- Still images and PDFs default to the end of finite animations so fade-in pages appear settled. Pass `--at` to sample a specific CSS timestamp instead.
+- Still images, paged images, and PDFs default to the end of finite animations so fade-in pages appear settled. Pass `--at` to sample a specific CSS timestamp instead.
 - Video output requires `ffmpeg` on `PATH`. Transparent `.webm` uses VP9 (`yuva420p`) and transparent `.mov` uses ProRes 4444 (`yuva444p10le`); opaque clips use H.264 or VP9 in BT.709 `yuv420p`.
 - `--sheet [n]` renders `n` (default 9, 2–64) evenly spaced frames into one labeled still image.
 
-For fonts, see [Use your fonts](/docs/cli/fonts). For local images, see [file access](/docs/cli/file-access).
+## SVG files [#render-svg-files]
+
+Passing an `.svg` file draws it at its natural `width`/`height` or `viewBox` size with no body margin. Pass `--width` to scale it cleanly while keeping its aspect ratio:
+
+```sh
+takumi icon.svg -o icon.png --width 512
+```
+
+## One image per page [#render-paged-images]
+
+To paginate a long document and write one PNG, JPEG, WebP, or SVG per page, put `%d` (or `%03d`) in `-o`. See [Render pages as images](/docs/cli/pdf#render-pages-as-images).
+
+For fonts and extra CSS, see [Use your fonts](/docs/cli/fonts). For local images, see [file access](/docs/cli/file-access).

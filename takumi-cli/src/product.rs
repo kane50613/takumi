@@ -2,11 +2,11 @@
 use std::{collections::HashMap, error::Error, path::PathBuf, sync::Arc};
 
 use takumi::prelude::{Fonts, ImageSource, RenderNeeds, Viewport};
-use takumi_core::paint_tree::paint_tree_needs;
-use takumi_pdf::{PageOptions, needs as pdf_needs};
+use takumi_core::{layout::tree::Boxes, paint_tree::paint_tree_needs};
+use takumi_pdf::{PageOptions, PrintPrep, needs as pdf_needs};
 
 use crate::{
-  document::{Bands, Document, ImageCache},
+  document::{Bands, BuiltTree, Document, ImageCache},
   input::{Input, InputArgs, OutputArgs},
   logger::{Logger, report},
   stylesheet::StyleSheetLoader,
@@ -52,6 +52,8 @@ pub(crate) struct Loaded {
   pub(crate) bands: Bands<Document>,
   pub(crate) fonts: Fonts,
   pub(crate) images: Images,
+  pub(crate) screen: Option<BuiltTree<Boxes>>,
+  pub(crate) print: Option<BuiltTree<PrintPrep>>,
 }
 
 /// The rendered bytes of a command and the optional summary detail (dimensions or page count).
@@ -193,9 +195,31 @@ impl Files {
     }
     let mut images = ImageCache::default();
 
-    for each in std::iter::once(&document).chain(bands.iter().flatten()) {
-      each.load_resources(&media, &mut fonts, &mut images, sandbox, &mut warnings)?;
-    }
+    let (screen, print) = match &media {
+      Media::Screen(viewport) => (
+        Some(document.load_screen_resources(
+          *viewport,
+          &mut fonts,
+          &mut images,
+          sandbox,
+          &mut warnings,
+        )?),
+        None,
+      ),
+      Media::Print { .. } => {
+        let mut print =
+          Some(document.load_print_resources(&mut fonts, &mut images, sandbox, &mut warnings)?);
+        for band in bands.iter().flatten() {
+          let images_before = images.len();
+          let loaded_fonts =
+            band.load_resources(&media, &mut fonts, &mut images, sandbox, &mut warnings)?;
+          if loaded_fonts || images.len() != images_before {
+            print = None;
+          }
+        }
+        (None, print)
+      }
+    };
 
     for error in warnings {
       log::warn!(target: "takumi::resource", "{error}");
@@ -211,6 +235,8 @@ impl Files {
         bands,
         fonts,
         images,
+        screen,
+        print,
       },
       media,
     )))
@@ -227,7 +253,6 @@ impl Files {
     let Some((loaded, media)) = self.load_for(make_media, deny_warnings)? else {
       return Ok(());
     };
-
     let rendered = render(loaded, &media)?;
     log::info!(target: "takumi::render", "rendered {} bytes", rendered.bytes.len());
     Logger::deny_warnings(deny_warnings)?;
@@ -245,7 +270,7 @@ impl Files {
   }
 
   /// Loads resources like [`Files::run`] and hands the output target directly to a streaming
-  /// encoder (animated images or `ffmpeg` video).
+  /// encoder (animated images, `ffmpeg` video, or paged images).
   pub(crate) fn run_streaming(
     &self,
     make_media: impl FnOnce(&Input) -> Media,

@@ -27,14 +27,77 @@ use crate::{
   pagination::MAX_PAGES,
 };
 
+/// Optional prebuilt print box tree and animation-settling hook held by [`TreeInputs`].
+///
+/// Without `page-scenes` this is a zero-sized type so its hooks constant-fold away in builds such
+/// as `takumi-pdf-wasm`.
+#[derive(Default)]
+pub struct PrintPrep {
+  #[cfg(feature = "page-scenes")]
+  pub(crate) prebuilt: Option<(Viewport, u64, Boxes)>,
+  #[cfg(feature = "page-scenes")]
+  pub(crate) settle: Option<fn(&[&Boxes]) -> u64>,
+}
+
+impl PrintPrep {
+  #[inline]
+  fn take_boxes(&mut self, _viewport: Viewport, _time_ms: u64) -> Option<Boxes> {
+    #[cfg(feature = "page-scenes")]
+    if self
+      .prebuilt
+      .as_ref()
+      .is_some_and(|&(vp, t, _)| vp == _viewport && t == _time_ms)
+    {
+      return self.prebuilt.take().map(|(_, _, boxes)| boxes);
+    } else {
+      self.prebuilt = None;
+    }
+    None
+  }
+
+  #[inline]
+  fn take_settle(&mut self) -> Option<fn(&[&Boxes]) -> u64> {
+    #[cfg(feature = "page-scenes")]
+    {
+      self.settle.take()
+    }
+    #[cfg(not(feature = "page-scenes"))]
+    None
+  }
+}
+
 /// What every tree of a document lays out with: the main content or a header/footer band.
 pub(crate) struct TreeInputs<'g> {
   pub(crate) document: RenderOptions<'g>,
+  pub(crate) prep: PrintPrep,
 }
 
 impl TreeInputs<'_> {
   pub(crate) fn context(&self, viewport: Viewport) -> BoxStyle {
     self.document.root_style(viewport)
+  }
+
+  /// Builds with `build`, asks the optional animation-settling hook once across the styled trees
+  /// it produced, and rebuilds once if the settled timestamp differs.
+  pub(crate) fn with_settled<T>(
+    &mut self,
+    node: Node,
+    mut build: impl FnMut(&mut Self, Node) -> Result<T, PdfError>,
+    collect_trees: impl for<'a> Fn(&'a T, &mut Vec<&'a Boxes>),
+  ) -> Result<T, PdfError> {
+    let Some(settle) = self.prep.take_settle() else {
+      return build(self, node);
+    };
+    let retry = node.clone();
+    let built = build(self, node)?;
+    let mut trees = Vec::new();
+    collect_trees(&built, &mut trees);
+    let target = settle(&trees);
+    if target == self.document.time_ms {
+      return Ok(built);
+    }
+    self.document.time_ms = target;
+    build(self, retry)
   }
 
   pub(crate) fn prepare(&self, node: Node, viewport: Viewport) -> Result<PreparedTree, PdfError> {
@@ -64,7 +127,7 @@ impl TreeInputs<'_> {
   /// The content laid out across pages, and the `fixed` subtrees attached to the initial
   /// containing block.
   pub(crate) fn prepare_paged(
-    &self,
+    &mut self,
     node: Node,
     frames: &PageFrames,
   ) -> Result<(PagedContent, RepeatedBoxes), PdfError> {
@@ -76,7 +139,7 @@ impl TreeInputs<'_> {
   /// The content tree to lay out across pages, and the `fixed` subtrees taken out of it. Those
   /// repeat on every page, so they lay out against each page area on their own.
   pub(crate) fn prepare_root(
-    &self,
+    &mut self,
     node: Node,
     frames: &PageFrames,
   ) -> Result<(Boxes, RepeatedBoxes), PdfError> {
@@ -85,7 +148,10 @@ impl TreeInputs<'_> {
     // A repeated box holding a counter lays out again per page, from the subtree
     // its preorder position names in the tree it was taken from.
     let source = has_page_counters(&node).then(|| node.clone());
-    let boxes = Boxes::from_initial_containing_block(&self.context(viewport), node);
+    let boxes = self
+      .prep
+      .take_boxes(viewport, self.document.time_ms)
+      .unwrap_or_else(|| Boxes::from_initial_containing_block(&self.context(viewport), node));
 
     omissions::report(&boxes);
 

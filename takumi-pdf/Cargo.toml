@@ -16,6 +16,8 @@ svg = ["takumi-core/svg"]
 font-face = ["takumi-core/font-face"]
 # Deflates pages on other threads while later pages are laid out.
 rayon = ["dep:rayon", "takumi-core/rayon"]
+# Exposes laid-out page scenes (including @page boxes, headers, footers, and repeated boxes) to non-PDF backends.
+page-scenes = []
 
 [dependencies]
 typed-builder.workspace = true

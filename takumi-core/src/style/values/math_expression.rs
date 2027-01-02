@@ -106,6 +106,9 @@ pub(crate) enum Operator {
 // round() carries its strategy, which is read before its numeric arguments.
 macro_rules! math_functions {
   ($($name:literal => $variant:ident $(($arg:path))?),+ $(,)?) => {
+    #[cfg(feature = "css-catalog")]
+    pub(in crate::style) const MATH_FUNCTIONS: &'static [&'static str] = &["calc", "round", $($name,)+];
+
     impl Operator {
       fn function(name: &str) -> Option<Self> {
         cssparser::match_ignore_ascii_case! { name,

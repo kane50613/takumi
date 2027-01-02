@@ -995,10 +995,6 @@ css/css-display/run-in/width-applies-to-011.xht
 !css/css-flexbox/flexbox-writing-mode-srl-rtl.html
 !css/css-flexbox/flexbox-writing-mode-srl.html
 !css/css-flexbox/flexbox_align-items-stretch-3.html
-!css/css-flexbox/flexbox_justifycontent-left-001.html
-!css/css-flexbox/flexbox_justifycontent-left-002.html
-!css/css-flexbox/flexbox_justifycontent-right-001.html
-!css/css-flexbox/flexbox_justifycontent-right-002.html
 !css/css-flexbox/flexbox_visibility-collapse-line-wrapping.html
 !css/css-flexbox/flexbox_visibility-collapse.html
 !css/css-flexbox/flexbox_writing_mode_vertical_lays_out_contents_from_top_to_bottom.html
@@ -1436,6 +1432,7 @@ css/css-images/gradient/
 !css/css-images/gradient/gradient-longer-hue-lch-006.html
 !css/css-images/gradient/gradient-longer-hue-lch-007.html
 !css/css-images/gradient/gradient-none-interpolation.html
+css/css-images/gradients-with-border.html
 css/css-images/gradients-with-transparent.html
 css/css-images/image-orientation/
 !css/css-images/image-orientation/image-orientation-background-image.html
@@ -1451,6 +1448,7 @@ css/css-images/infinite-radial-gradient-refcrash.html
 css/css-images/linear-gradient-1.html
 css/css-images/linear-gradient-2.html
 css/css-images/linear-gradient-calc-em-units.html
+css/css-images/linear-gradient-non-square.html
 css/css-images/multiple-position-color-stop-conic-2.html
 css/css-images/multiple-position-color-stop-conic.html
 css/css-images/multiple-position-color-stop-linear-2.html
@@ -1702,17 +1700,6 @@ css/css-masking/clip-path/clip-path-shape-winding.html
 css/css-masking/clip-path/clip-path-svg-text-css.html
 css/css-masking/clip-path/reference-nonexisting-existing-local.html
 !css/css-masking/clip-rule/
-!css/css-masking/clip/
-css/css-masking/clip/clip-no-clipping-001.html
-css/css-masking/clip/clip-no-clipping-002.html
-css/css-masking/clip/clip-no-stacking-context.html
-css/css-masking/clip/clip-not-absolute-positioned-001.html
-css/css-masking/clip/clip-not-absolute-positioned-002.html
-css/css-masking/clip/clip-not-absolute-positioned-003.html
-css/css-masking/clip/clip-not-absolute-positioned-004.html
-css/css-masking/clip/clip-rect-comma-002.html
-css/css-masking/clip/clip-rect-comma-003.html
-css/css-masking/clip/clip-rect-comma-004.html
 !css/css-masking/mask-image/bad-mask-image-svg.html
 !css/css-masking/mask-image/mask-clip-1.html
 !css/css-masking/mask-image/mask-clip-2.html
@@ -2117,7 +2104,6 @@ css/css-sizing/contain-intrinsic-size/contain-intrinsic-size-027.html
 !css/css-sizing/shrink-to-fit-sizing-max-width-min-content.html
 !css/css-sizing/stretch/bfc-next-to-float-2.html
 !css/css-sizing/stretch/block-height-010.html
-!css/css-sizing/stretch/cache-miss-002.html
 !css/css-sizing/stretch/flexbox-auto-minimum-001.html
 !css/css-sizing/stretch/flexbox-auto-minimum-002.html
 !css/css-sizing/stretch/flexbox-flex-base-size-001.html
@@ -2515,8 +2501,6 @@ css/css-text/writing-system/writing-system-font-001.html
 !css/css-transforms/css-transform-3d-rotateX-positive.html
 !css/css-transforms/css-transform-3d-rotateY-negative.html
 !css/css-transforms/css-transform-3d-rotateY-positive.html
-!css/css-transforms/css-transform-3d-rotateZ-negative.html
-!css/css-transforms/css-transform-3d-rotateZ-positive.html
 !css/css-transforms/css-transform-3d-transform-style.html
 !css/css-transforms/css-transform-animate-translate-implied-y.html
 !css/css-transforms/css3-transform-perspective.html
@@ -2631,9 +2615,6 @@ css/css-transforms/transform-origin/svg-origin-relative-length-invalid-012.html
 !css/css-transforms/transform3d-backface-visibility-004.html
 !css/css-transforms/transform3d-backface-visibility-006.html
 !css/css-transforms/transform3d-backface-visibility-007.html
-!css/css-transforms/transform3d-image-scale-001.html
-!css/css-transforms/transform3d-image-scale-002.html
-!css/css-transforms/transform3d-matrix3d-001.html
 !css/css-transforms/transform3d-matrix3d-002.html
 !css/css-transforms/transform3d-matrix3d-003.html
 !css/css-transforms/transform3d-matrix3d-004.html
@@ -2659,7 +2640,6 @@ css/css-transforms/transform-origin/svg-origin-relative-length-invalid-012.html
 !css/css-transforms/transform3d-rotatex-perspective-003.html
 !css/css-transforms/transform3d-rotatex-transformorigin-001.html
 !css/css-transforms/transform3d-rotatey-001.html
-!css/css-transforms/transform3d-scale-001.html
 !css/css-transforms/transform3d-scale-002.html
 !css/css-transforms/transform3d-scale-003.html
 !css/css-transforms/transform3d-scale-004.html

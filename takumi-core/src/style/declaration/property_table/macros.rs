@@ -8,6 +8,25 @@ macro_rules! define_style {
   // Field default for `ComputedStyle`: explicit `= expr` when given, else the type's `Default`.
   (@default $default:expr) => { $default };
   (@default) => { ::core::default::Default::default() };
+  (@opt_str $value:literal) => { Some($value) };
+  (@opt_str) => { None };
+  (@initial_css $ty:ty; [$initial:literal]; [$($missing:tt)?]; [$($default:expr)?]) => {
+    String::from($initial)
+  };
+  (@initial_css $ty:ty; []; [current_color]; [$($default:expr)?]) => {
+    String::from("currentcolor")
+  };
+  (@initial_css $ty:ty; []; [($missing:expr)]; [$($default:expr)?]) => {{
+    let mut out = String::new();
+    let _ = ToCss::to_css(&($missing), &mut out);
+    out
+  }};
+  (@initial_css $ty:ty; []; []; [$($default:expr)?]) => {{
+    let value: $ty = define_style!(@default $($default)?);
+    let mut out = String::new();
+    let _ = ToCss::to_css(&value, &mut out);
+    out
+  }};
   // `where builder = manual` keeps the generated constructor out of the way of a
   // hand-written one.
   // `where non_negative = true` parses the value in Blink's `kNonNegative` range.
@@ -64,25 +83,25 @@ macro_rules! define_style {
   (@push_border $push:ident, $border:ident, $target:ident, $($other:tt)+) => {
     unreachable!()
   };
-  (@parse_other_fn $push:ident, $ty:ty, [$only:ident]) => {
+  (@parse_other_fn $push:ident, $ty:ty, [$($parse:path)?], [$only:ident]) => {
     |_, _| unreachable!()
   };
-  (@parse_other_fn $push:ident, $ty:ty, [$w:ident, $s:ident, $c:ident]) => {
+  (@parse_other_fn $push:ident, $ty:ty, [$($parse:path)?], [$w:ident, $s:ident, $c:ident]) => {
     |_, _| unreachable!()
   };
-  (@parse_other_fn $push:ident, $ty:ty, [$w1:ident, $w2:ident, $s1:ident, $s2:ident, $c1:ident, $c2:ident]) => {
+  (@parse_other_fn $push:ident, $ty:ty, [$($parse:path)?], [$w1:ident, $w2:ident, $s1:ident, $s2:ident, $c1:ident, $c2:ident]) => {
     |_, _| unreachable!()
   };
-  (@parse_other_fn $push:ident, $ty:ty, [
+  (@parse_other_fn $push:ident, $ty:ty, [$($parse:path)?], [
     $wt:ident, $wr:ident, $wb:ident, $wl:ident,
     $st:ident, $sr:ident, $sb:ident, $sl:ident,
     $ct:ident, $cr:ident, $cb:ident, $cl:ident
   ]) => {
     |_, _| unreachable!()
   };
-  (@parse_other_fn $push:ident, $ty:ty, $($other:tt)+) => {
+  (@parse_other_fn $push:ident, $ty:ty, [$($parse:path)?], $($other:tt)+) => {
     |input, target| {
-      StyleDeclaration::$push(<$ty as FromCss>::from_css_in(input)?, target);
+      StyleDeclaration::$push(define_style!(@parse $ty, input $(, $parse)? )?, target);
       Ok(())
     }
   };
@@ -101,6 +120,9 @@ macro_rules! define_style {
               $(where non_negative = $longhand_non_negative:literal)?
               $(where parse = $longhand_parse:path)?
               $(where mode = $longhand_mode:ident)?
+              $(where initial = $longhand_initial:literal)?
+              $(where note = $longhand_note:literal)?
+              $(where example = $longhand_example:literal)?
               $(= $longhand_default:expr)?,
           )*
         }
@@ -120,8 +142,11 @@ macro_rules! define_style {
       $(
         $shorthand:ident: $shorthand_ty:ty
           $(where alias = $shorthand_alias:literal)?
+          $(where parse = $shorthand_parse:path)?
           => $(|$value:ident| $({ $($setup:tt)* })?)?
-          [$($target:ident $(: $($field:tt).+)? $(= $argument:expr)?),+ $(,)?],
+          [$($target:ident $(: $($field:tt).+)? $(= $argument:expr)?),+ $(,)?]
+          $(where note = $shorthand_note:literal)?
+          $(where example = $shorthand_example:literal)?,
       )*
 
     }
@@ -166,6 +191,48 @@ macro_rules! define_style {
           $($({ let _ = stringify!($longhand); Some(GroupId::[<$group:camel>]) },)*)*
           $({ let _ = stringify!($transient); None },)*
         ];
+
+        #[cfg(feature = "css-catalog")]
+        pub(in crate::style) const GROUP_NAMES: [Option<&'static str>; Self::COUNT] = [
+          $($({ let _ = stringify!($longhand); Some(stringify!($group)) },)*)*
+          $({ let _ = stringify!($transient); None },)*
+        ];
+
+        #[cfg(feature = "css-catalog")]
+        pub(in crate::style) const NOTES: [Option<&'static str>; Self::COUNT] = [
+          $($({ let _ = stringify!($longhand); define_style!(@opt_str $($longhand_note)?) },)*)*
+          $({ let _ = stringify!($transient); None },)*
+        ];
+
+        #[cfg(feature = "css-catalog")]
+        pub(in crate::style) const EXAMPLES: [Option<&'static str>; Self::COUNT] = [
+          $($({ let _ = stringify!($longhand); define_style!(@opt_str $($longhand_example)?) },)*)*
+          $({ let _ = stringify!($transient); None },)*
+        ];
+
+        #[cfg(feature = "css-catalog")]
+        pub(in crate::style) const LOGICAL_LTR_RTL: [Option<(Self, Self)>; Self::COUNT] = [
+          $($({ let _ = stringify!($longhand); None },)*)*
+          $({
+            let _ = stringify!($transient);
+            Some((Self::[<$transient_ltr:camel>], Self::[<$transient_rtl:camel>]))
+          },)*
+        ];
+
+        #[cfg(feature = "css-catalog")]
+        pub(in crate::style) fn initial_css_value(self) -> String {
+          match self {
+            $($(Self::[<$longhand:camel>] => {
+              define_style!(
+                @initial_css $longhand_ty;
+                [$($longhand_initial)?];
+                [$($missing)?];
+                [$($longhand_default)?]
+              )
+            })*)*
+            $(Self::[<$transient:camel>] => Self::[<$transient_ltr:camel>].initial_css_value(),)*
+          }
+        }
 
         /// The two cascade phases that run before the remaining longhands.
         pub(crate) const HIGH_PRIORITY: [PropertyMask; 2] = {
@@ -338,7 +405,7 @@ macro_rules! define_style {
           const PARSERS: &[Parse] = &[
             $(
               define_style!(
-                @parse_other_fn [<push_ $shorthand>], $shorthand_ty,
+                @parse_other_fn [<push_ $shorthand>], $shorthand_ty, [$($shorthand_parse)?],
                 $(|$value|)? [$($target $(: $($field).+)? $(= $argument)?),+]
               ),
             )*
@@ -373,6 +440,16 @@ macro_rules! define_style {
         pub(in crate::style) const SNAKE_NAMES: [&'static str; Self::EXPECT_INFO.len()] =
           [$(stringify!($shorthand),)*];
 
+        #[cfg(feature = "css-catalog")]
+        pub(in crate::style) const NOTES: [Option<&'static str>; Self::EXPECT_INFO.len()] = [
+          $({ let _ = stringify!($shorthand); define_style!(@opt_str $($shorthand_note)?) },)*
+        ];
+
+        #[cfg(feature = "css-catalog")]
+        pub(in crate::style) const EXAMPLES: [Option<&'static str>; Self::EXPECT_INFO.len()] = [
+          $({ let _ = stringify!($shorthand); define_style!(@opt_str $($shorthand_example)?) },)*
+        ];
+
         /// The property's CSS name, e.g. `border-radius`.
         pub(crate) fn css_name(self) -> &'static str {
           static NAMES: OnceLock<Box<[Box<str>]>> = OnceLock::new();
@@ -392,11 +469,17 @@ macro_rules! define_style {
           }
         }
 
-        pub(super) const NAMED: &[Self] = &[
+        pub(in crate::style) const NAMED: &[Self] = &[
           $($(Self::Longhand(LonghandId::[<$longhand:camel>]),)*)*
           $(Self::Longhand(LonghandId::[<$transient:camel>]),)*
           $(Self::Shorthand(ShorthandId::[<$shorthand:camel>]),)*
           Self::All,
+        ];
+
+        #[cfg(feature = "css-catalog")]
+        pub(in crate::style) const ALIASES: &[(&'static str, Self)] = &[
+          $($($(($alias, Self::Longhand(LonghandId::[<$longhand:camel>])),)?)*)*
+          $($(($shorthand_alias, Self::Shorthand(ShorthandId::[<$shorthand:camel>])),)?)*
         ];
 
         /// Longhands this property expands into (shorthand-expansion targets; unrelated to `!important`).

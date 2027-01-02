@@ -8,6 +8,9 @@ repository = "https://github.com/kane50613/takumi"
 readme = "README.md"
 rust-version = "1.101"
 
+[features]
+pages = []
+
 [dependencies]
 rustc-hash.workspace = true
 

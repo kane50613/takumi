@@ -115,6 +115,12 @@ jobs:
       - name: Check formatting
         run: cargo fmt --all -- --check
 
+      - name: Setup Bun
+        uses: ./.github/actions/setup-bun
+
+      - name: Check generated CSS reference is up to date
+        run: bun scripts/generate-css-docs.mts --check
+
       - name: Check unused dependencies
         run: cargo machete
 
@@ -1088,6 +1094,9 @@ jobs:
         run: >
           bun scripts/license.mts takumi-js takumi-helpers takumi-image-response takumi-napi
           takumi-wasm takumi-pdf-js takumi-paint takumi-cli/npm takumi-cli/npm/platforms/linux-x64
+
+      - name: Check packed packages include CSS.md
+        run: bun scripts/generate-css-docs.mts --check-packed
 
       - name: Check exports with attw and publint
         run: bun publish-lint

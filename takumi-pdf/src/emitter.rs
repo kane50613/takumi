@@ -40,6 +40,8 @@ pub(crate) struct Emitter<'a> {
   pub(crate) document: &'a mut DocumentState,
   /// The page window this walk paints through.
   pub(crate) window: Window,
+  /// Bleed outset applied to the page background fragment.
+  pub(crate) background_bleed: f32,
   /// Whether this walk records marked content for the structure tree.
   pub(crate) tagged: bool,
   /// Color transform from the `filter` properties of the enclosing stacking contexts, applied to
@@ -52,6 +54,7 @@ impl<'a> Emitter<'a> {
     Self {
       scene,
       window: Window::default(),
+      background_bleed: 0.0,
       tagged: tagged && document.tags.is_some(),
       document,
       color_filter: None,
@@ -141,15 +144,10 @@ impl Emitter<'_> {
 
     let mut clipped = false;
     for chunk in &chunks {
-      if window.excludes_bounds(chunk.node.paint_bounds) {
+      if window.excludes_bounds(chunk.node.paint_bounds) || window.skips_bleed(chunk.node) {
         continue;
       }
-      let foreign = window
-        .page_top
-        .is_some_and(|top| top != chunk.node.page_top);
-      if foreign && chunk.node.in_bleed {
-        continue;
-      }
+      let foreign = window.is_foreign(chunk.node.page_top);
       if let Some(area) = window.area
         && foreign != clipped
       {
@@ -610,7 +608,7 @@ impl PropertySink for ChunkWriter<'_, '_, '_, '_> {
     // never be emitted; only a clip in page space maps onto the window's axis.
     if current == Affine::IDENTITY
       && relative.only_translation()
-      && let Some((top, bottom)) = vertical_extent(shape)
+      && let Some((top, bottom)) = Window::vertical_extent(shape)
     {
       self
         .emitter
@@ -684,17 +682,6 @@ impl PropertySink for ChunkWriter<'_, '_, '_, '_> {
 
   fn end_effect(&mut self) {
     self.leave();
-  }
-}
-
-/// How far `shape` reaches down from its origin, as `(top, bottom)`.
-pub(crate) fn vertical_extent(shape: &FillShape) -> Option<(f32, f32)> {
-  match shape {
-    FillShape::Rect(size) => Some((0.0, size.height)),
-    FillShape::RoundedRect { size, offset, .. } => Some((offset.y, offset.y + size.height)),
-    FillShape::Ellipse { center, radius } => Some((center.y - radius.y, center.y + radius.y)),
-    FillShape::Contoured(clip) => Some((clip.offset.y, clip.offset.y + clip.size.height)),
-    FillShape::Path { .. } => None,
   }
 }
 

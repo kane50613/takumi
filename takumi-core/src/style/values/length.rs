@@ -80,6 +80,12 @@ macro_rules! define_units {
         })
       }
 
+      #[cfg(feature = "css-catalog")]
+      pub(in crate::style) const LENGTH_UNITS: &'static [&'static str] = &[$($name,)+];
+
+      #[cfg(feature = "css-catalog")]
+      pub(in crate::style) const DIMENSION_UNITS: &'static [&'static str] = &[$($other_name,)+];
+
       pub(crate) fn name(self) -> &'static str {
         match self {
           Self::Number | Self::Integer => "",

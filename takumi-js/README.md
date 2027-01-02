@@ -5,11 +5,11 @@
 
 **Render JSX, HTML, and CSS to images and animations. No headless browser.**
 
-[Documentation](https://takumi.kane.tw/docs/) · [Playground](https://takumi.kane.tw/playground)
+[Documentation](https://takumi.kane.tw/docs/) · [Supported CSS](https://github.com/kane50613/takumi/blob/master/CSS.md) · [Playground](https://takumi.kane.tw/playground)
 
 </div>
 
-`takumi-js` renders PNG, JPEG, WebP, ICO, raw RGBA, SVG, and animated WebP, APNG, or GIF from JSX, HTML strings, or node trees. Use [`takumi-pdf`](https://www.npmjs.com/package/takumi-pdf) for PDFs and [`takumi-paint`](https://www.npmjs.com/package/takumi-paint) for paint trees.
+`takumi-js` renders PNG, JPEG, WebP, ICO, raw RGBA, SVG, and animated WebP, APNG, or GIF from JSX, HTML strings, or node trees. Use [`@takumi-rs/cli`](https://www.npmjs.com/package/@takumi-rs/cli) to render HTML files, SVGs, or URLs from the command line, [`takumi-pdf`](https://www.npmjs.com/package/takumi-pdf) for PDFs, and [`takumi-paint`](https://www.npmjs.com/package/takumi-paint) for paint trees.
 
 ## Install
 

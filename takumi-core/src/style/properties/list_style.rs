@@ -261,6 +261,8 @@ const LIST_STYLE_TYPE_TOKENS: &[&str] = &[
   "upper-latin",
   "lower-roman",
   "upper-roman",
+  "disclosure-closed",
+  "disclosure-open",
   "<string>",
 ];
 
@@ -275,7 +277,7 @@ impl<'i> FromCss<'i> for ListStyleType {
     }
   }
 
-  const VALID_TOKENS: &'static [&'static str] = &LIST_STYLE_TOKENS;
+  const VALID_TOKENS: &'static [&'static str] = LIST_STYLE_TYPE_TOKENS;
 }
 
 impl ToCss for ListStyleType {
@@ -303,7 +305,7 @@ const LIST_STYLE_TOKENS: [&str; merged_token_len(LIST_STYLE_TOKEN_LISTS)] =
 
 // <list-style-position> || <list-style-type> || <list-style-image>
 crate::style::values::grammar::css_value! {
-  unordered ListStyleShorthand Any LIST_STYLE_TYPE_TOKENS, {
+  unordered ListStyleShorthand Any &LIST_STYLE_TOKENS, {
     position = ListStylePosition::from_css,
     style_type = ListStyleType::from_css,
     image = ListStyleImage::from_css_in,

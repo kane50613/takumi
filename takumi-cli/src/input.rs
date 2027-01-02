@@ -536,6 +536,18 @@ impl StagedOutput {
     &self.temp_path
   }
 
+  /// Creates a staged file for `output`, writes `bytes`, and returns it uncommitted.
+  pub(crate) fn stage_bytes(output: &Path, bytes: &[u8]) -> Result<Self, Box<dyn Error>> {
+    log::info!(target: "takumi::output", "writing {}", output.display());
+    let mut staged = Self::create(output)?;
+    let mut file = staged.take_file()?;
+    file
+      .write_all(bytes)
+      .and_then(|()| file.flush())
+      .map_err(|error| format!("{}: {error}", output.display()))?;
+    Ok(staged)
+  }
+
   /// Publishes the staged bytes to the destination and cleans up the temporary file.
   pub(crate) fn commit(mut self) -> Result<(), Box<dyn Error>> {
     self.file = None;
@@ -617,6 +629,18 @@ impl OutputArgs {
     output.extension()?.to_str().map(str::to_ascii_lowercase)
   }
 
+  /// Parses a `%d` (or zero-padded `%0Nd`) page-number pattern from `-o`, if present.
+  pub(crate) fn page_pattern(&self) -> Result<Option<PagePattern>, UsageError> {
+    let Some(path) = self
+      .output
+      .as_deref()
+      .filter(|path| *path != Path::new("-"))
+    else {
+      return Ok(None);
+    };
+    PagePattern::parse(path)
+  }
+
   pub(crate) fn write(
     &self,
     bytes: &[u8],
@@ -629,18 +653,11 @@ impl OutputArgs {
       None => return Err(UsageError("the command needs `-o` to write its output.".into()).into()),
     };
 
-    log::info!(target: "takumi::output", "writing {}", output.display());
-
     if output != Path::new("-") {
-      let mut staged = StagedOutput::create(output)?;
-      let mut file = staged.take_file()?;
-      file
-        .write_all(bytes)
-        .and_then(|()| file.flush())
-        .map_err(|error| format!("{}: {error}", output.display()))?;
-      drop(file);
-      return staged.commit();
+      return StagedOutput::stage_bytes(output, bytes)?.commit();
     }
+
+    log::info!(target: "takumi::output", "writing {}", output.display());
 
     let mut stdout = io::stdout().lock();
 
@@ -651,6 +668,114 @@ impl OutputArgs {
     stdout.write_all(bytes)?;
     Ok(())
   }
+}
+
+/// A validated `-o` pattern with one `%d` or `%0Nd` page-number placeholder.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct PagePattern {
+  dir: PathBuf,
+  prefix: Vec<u8>,
+  width: usize,
+  suffix: Vec<u8>,
+}
+
+impl PagePattern {
+  pub(crate) fn parse(path: &Path) -> Result<Option<Self>, UsageError> {
+    let Some(file_name) = path.file_name() else {
+      return Ok(None);
+    };
+    let mut rest = file_name.as_encoded_bytes();
+    let mut current = Vec::new();
+    let mut slot: Option<(Vec<u8>, usize)> = None;
+    let mut invalid = false;
+    let mut duplicate = false;
+
+    while let Some(pos) = rest.iter().position(|&b| b == b'%') {
+      current.extend_from_slice(&rest[..pos]);
+      let after = &rest[pos + 1..];
+      match parse_percent(after) {
+        Some((None, tail)) => {
+          current.push(b'%');
+          rest = tail;
+        }
+        Some((Some(width), tail)) => {
+          if slot.is_some() {
+            duplicate = true;
+          } else {
+            slot = Some((std::mem::take(&mut current), width));
+          }
+          rest = tail;
+        }
+        None => {
+          invalid = true;
+          rest = after;
+        }
+      }
+    }
+
+    // Without a valid `%d` / `%0Nd`, every `%` belongs to an ordinary filename.
+    let Some((prefix, width)) = slot else {
+      return Ok(None);
+    };
+    if duplicate {
+      return Err(UsageError(format!(
+        "output pattern `{}` must contain only one `%d` placeholder.",
+        file_name.to_string_lossy()
+      )));
+    }
+    if invalid {
+      return Err(UsageError(format!(
+        "output pattern `{}` has an invalid placeholder. Use `%d` or zero-padded `%03d` (1 to 16 digits) for the page number.",
+        file_name.to_string_lossy()
+      )));
+    }
+    current.extend_from_slice(rest);
+    Ok(Some(Self {
+      dir: path.parent().map(Path::to_path_buf).unwrap_or_default(),
+      prefix,
+      width,
+      suffix: current,
+    }))
+  }
+
+  pub(crate) fn format_path(&self, page_number: usize) -> PathBuf {
+    let number = if self.width > 0 {
+      format!("{page_number:0width$}", width = self.width)
+    } else {
+      page_number.to_string()
+    };
+    let mut bytes = Vec::with_capacity(self.prefix.len() + number.len() + self.suffix.len());
+    bytes.extend_from_slice(&self.prefix);
+    bytes.extend_from_slice(number.as_bytes());
+    bytes.extend_from_slice(&self.suffix);
+    // SAFETY: `prefix` and `suffix` come from `OsStr::as_encoded_bytes()` split only at ASCII
+    // bytes (`%`, `d`, `0`..=`9`), and `number` is non-empty ASCII, so rejoining them preserves a
+    // valid `OsStr` encoding on every platform.
+    let name = unsafe { OsString::from_encoded_bytes_unchecked(bytes) };
+    if self.dir.as_os_str().is_empty() {
+      PathBuf::from(name)
+    } else {
+      self.dir.join(name)
+    }
+  }
+}
+
+/// Parses what follows `%`: `%%` (`None`), `%d` (`Some(0)`), or `%0Nd` (`Some(N)` for `1..=16`).
+fn parse_percent(after: &[u8]) -> Option<(Option<usize>, &[u8])> {
+  if let Some(tail) = after.strip_prefix(b"%") {
+    return Some((None, tail));
+  }
+  if let Some(tail) = after.strip_prefix(b"d") {
+    return Some((Some(0), tail));
+  }
+  let digits = after.strip_prefix(b"0")?;
+  let end = digits.iter().position(|b| !b.is_ascii_digit())?;
+  let tail = digits[end..].strip_prefix(b"d")?;
+  let width = std::str::from_utf8(&digits[..end])
+    .ok()?
+    .parse::<usize>()
+    .ok()?;
+  (1..=16).contains(&width).then_some((Some(width), tail))
 }
 
 #[cfg(test)]
@@ -913,5 +1038,25 @@ mod tests {
     assert_eq!(fresh_mode, expected_default_mode);
 
     let _ = fs::remove_dir_all(&dir);
+  }
+
+  #[cfg(unix)]
+  #[test]
+  fn page_pattern_preserves_non_utf8_filename_bytes() {
+    use std::os::unix::ffi::OsStrExt;
+
+    use super::{OsStr, PagePattern, Path};
+
+    let raw = Path::new(OsStr::from_bytes(b"out/page-\xff-%02d.png"));
+    let pattern = PagePattern::parse(raw)
+      .unwrap()
+      .expect("expected %02d in non-UTF-8 filename to parse as page pattern");
+    assert_eq!(
+      pattern.format_path(3).as_os_str().as_bytes(),
+      b"out/page-\xff-03.png"
+    );
+
+    let literal = Path::new(OsStr::from_bytes(b"100%-\xff.png"));
+    assert_eq!(PagePattern::parse(literal).unwrap(), None);
   }
 }

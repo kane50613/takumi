@@ -18,7 +18,7 @@ Command names can't be shortened.
 
 | Flag              | Effect                                                                                    |
 | ----------------- | ----------------------------------------------------------------------------------------- |
-| `-q`, `--quiet`   | Hides warnings, not errors.                                                               |
+| `-q`, `--quiet`   | Hides warnings and the completion summary line, not errors.                               |
 | `--deny-warnings` | [Fails on any warning](/docs/cli/scripting#fail-on-a-warning) and writes no output.       |
 | `--log <level>`   | [Prints progress](/docs/cli/scripting#what-a-render-did) to stderr, at `info` or `debug`. |
 | `-h`, `--help`    | Prints help.                                                                              |
@@ -28,15 +28,16 @@ Command names can't be shortened.
 
 For rendering and `paint`.
 
-| Flag                    | Default                              | Effect                                                    |
-| ----------------------- | ------------------------------------ | --------------------------------------------------------- |
-| `<input>`               |                                      | A UTF-8 HTML file, `http://`/`https://` URL, or `-`.      |
-| `-o`, `--output <file>` |                                      | Output file, or `-` for stdout. <sup>1</sup>              |
-| `--list-resources`      |                                      | Lists linked files and whether they load. No rendering.   |
-| `--font <file>`         |                                      | Registers a font file. Repeatable.                        |
-| `--root <dir>`          | Input's directory, or none for stdin | Directory the document may read.                          |
-| `--allow-read <dir>`    |                                      | Another readable directory. Repeatable.                   |
-| `--allow-net`           |                                      | Lets a local file fetch public `http://`/`https://` URLs. |
+| Flag                    | Default                              | Effect                                                                                                       |
+| ----------------------- | ------------------------------------ | ------------------------------------------------------------------------------------------------------------ |
+| `<input>`               |                                      | A UTF-8 HTML file, `http://`/`https://` URL, or `-`.                                                         |
+| `-o`, `--output <file>` |                                      | Output file, `page-%d.png` pattern, or `-`. <sup>1</sup>                                                     |
+| `--list-resources`      |                                      | Lists linked files and whether they load. No rendering.                                                      |
+| `--font <file or dir>`  |                                      | Registers a font file or every font in a folder. Repeatable.                                                 |
+| `--css <file or rules>` |                                      | Extra CSS after the page (inline when containing `{`). Sibling assets need `--allow-read <dir>`. Repeatable. |
+| `--root <dir>`          | Input's directory, or none for stdin | Directory the document may read.                                                                             |
+| `--allow-read <dir>`    |                                      | Another readable directory. Repeatable.                                                                      |
+| `--allow-net`           |                                      | Lets a local file fetch public `http://`/`https://` URLs.                                                    |
 
 <sup>1</sup> Required to render. `takumi paint` prints to stdout without it, and `--list-resources`
 needs none.
@@ -52,9 +53,9 @@ needs none.
 | `--selector <selector>`   |                              | Crops to the first matching element. Not SVG.                                       |
 | `--format <format>`       | Output's extension           | `png`, `jpeg`, `jpg`, `webp`, `svg`, `gif`, `apng`, `mp4`, `webm`, `mov`, or `pdf`. |
 | `--quality <0-100>`       | JPEG `75`, lossless for WebP | Makes WebP lossy. PNG and SVG ignore it.                                            |
-| `--at <time>`             | End of finite animations     | CSS time (`500ms`, `1.5s`) for a still image or PDF.                                |
+| `--at <time>`             | End of finite animations     | CSS time (`500ms`, `1.5s`) for a still image, paged images, or PDF.                 |
 
-PNG, JPEG, and WebP images hold at most 64 megapixels. `--format` is required with `-o -`.
+PNG, JPEG, and WebP images hold at most 64 megapixels. `--format` is required with `-o -`. With `-o page-%d.png` (or `.jpg`, `.webp`, `.svg`), PDF layout flags (`--page`, `--margin`, `--pages`, `--header`, `--footer`, `--background`) pair with `--dpr`, `--quality`, and `--at`. `%d` cannot be combined with `--sheet`, `--fps`, `--duration`, `--from`, `--to`, or animated or video formats.
 
 ## Animation and video flags
 

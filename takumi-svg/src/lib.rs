@@ -51,7 +51,7 @@ mod text;
 
 use std::sync::Arc;
 
-pub use render::render;
+pub use render::{PageSvg, render};
 pub use takumi_core::RenderOptions as SvgOptions;
 use takumi_core::{
   content_key::ContentKey, geometry::Rect, painter::BoxFrame, path_data::edges_path_data,
