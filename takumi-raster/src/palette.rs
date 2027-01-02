@@ -2,6 +2,8 @@
 
 use std::{mem, ops::Range};
 
+use takumi_core::content_key::ContentKey;
+
 use crate::Bitmap;
 
 /// Most colors a palette holds.
@@ -484,9 +486,11 @@ struct ColorTable {
 
 impl Default for ColorTable {
   fn default() -> Self {
+    let seed = ContentKey::of(b"raster palette").to_bytes();
+    let (words, _) = seed.as_chunks::<8>();
     Self {
       slots: [0; SLOTS],
-      multipliers: [0x9E37_79B9_7F4A_7C15, 0xBF58_476D_1CE4_E5B9],
+      multipliers: [words[0], words[1]].map(|word| u64::from_le_bytes(word) | 1),
     }
   }
 }

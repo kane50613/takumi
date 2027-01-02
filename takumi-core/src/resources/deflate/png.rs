@@ -127,8 +127,9 @@ impl PngDeflate {
     }
 
     let old_len = self.input.len();
-    self.start = self.base + old_len as u32;
+    self.start = self.base;
     if self.search.chain > 0 {
+      self.start += old_len as u32;
       self.advance(old_len);
     }
     self.input.clear();
