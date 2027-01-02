@@ -133,7 +133,7 @@ This example loads Traditional Chinese glyphs. [Choose fonts](/docs/fonts) for t
 
 ## Resizing and re-encoding existing images
 
-`Renderer` has no methods to load or resize an existing raster image directly without HTML/CSS layout. Pass existing image bytes through `images` (or as a `data:` URI or `<Bitmap>`), lay out an `<img>` at your target dimensions, and use `render()`'s `format` (`"webp"`, `"jpeg"`, `"png"`, `"ico"`, `"raw"`) and `quality` options to encode the laid-out canvas.
+`Renderer` has no methods to load or resize an existing raster image directly without HTML/CSS layout. Pass the bytes of an image file through `images` or as a `data:` URI, or decoded RGBA pixels as a [`<Bitmap>`](#raw-pixels), lay out an `<img>` at your target dimensions, and use `render()`'s `format` (`"webp"`, `"jpeg"`, `"png"`, `"ico"`, `"raw"`) and `quality` options to encode the laid-out canvas.
 
 ## Raw pixels
 

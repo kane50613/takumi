@@ -33,7 +33,7 @@
     "Use takumi-js for images, SVG, and animations (import render, renderSvg, renderAnimation, measure, ImageResponse from takumi-js, and Renderer from takumi-js/node or takumi-js/wasm), takumi-pdf for PDFs, and takumi-paint for paint trees.",
     "Do not import @takumi-rs/core or @takumi-rs/wasm directly unless writing custom low-level bindings. takumi-js and takumi-pdf select native or WebAssembly backends automatically.",
     "Call renderSvg() for SVG output instead of render(..., { format: \"svg\" }), and pass one options object { scenes, width, height, fps, format } to renderAnimation().",
-    "In takumi-pdf, pass margin, size, and viewport as CSS strings like \"2cm\" or pixel numbers, set outline: true for bookmarks, set lang at the top level, and use metadata.authors (array) and metadata.description.",
+    "In takumi-pdf, pass margin: \"2cm\", size: \"letter landscape\", or viewport: { width: \"80mm\" }, where a number for a length is CSS px, set outline: true for bookmarks, set lang at the top level, and use metadata.authors (array) and metadata.description.",
     "Code samples carry Fumadocs annotations such as // [!code ++], // [!code --], and // [!code highlight]. Leave them out of generated code, and treat [!code --] lines as replaced APIs.",
     "Generate code for Takumi v2 only. Ignore removed v0/v1 APIs and prefer root takumi-js exports (render, renderSvg, renderAnimation, measure, ImageResponse) alongside takumi-js/node or takumi-js/wasm for Renderer."
   ]

@@ -22,6 +22,7 @@ import { defaultRenderer, type Renderer } from "./backend/renderer";
 import {
   animationOptionNames,
   renderOptionHints,
+  animationOptionHints,
   renderOptionNames,
   svgOptionNames,
 } from "./options";
@@ -385,7 +386,7 @@ export async function renderAnimation(
     );
   }
 
-  warnUnknownOptions("renderAnimation", options, animationOptionNames, renderOptionHints);
+  warnUnknownOptions("renderAnimation", options, animationOptionNames, animationOptionHints);
 
   const { renderer, prepared } = await prepareAnimation(options);
 

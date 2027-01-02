@@ -79,15 +79,15 @@ describe("unknown options", () => {
   });
 
   test("throws a clear error when format is svg or renderAnimation gets an array", async () => {
-    await expect(render("<p>a</p>", { ...size, format: "svg" } as never)).rejects.toThrow(
-      "renderSvg",
-    );
+    await expect(
+      Reflect.apply(render, undefined, ["<p>a</p>", { ...size, format: "svg" }]),
+    ).rejects.toThrow("renderSvg");
 
     await expect(
-      (renderAnimation as unknown as (a: unknown, b: unknown) => Promise<Uint8Array>)(
+      Reflect.apply(renderAnimation, undefined, [
         [{ node: "<p>a</p>", durationMs: 100 }],
         { width: 20, height: 20, fps: 10, format: "webp" },
-      ),
+      ]),
     ).rejects.toThrow("takes one options object");
   });
 });

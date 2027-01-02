@@ -5,4 +5,12 @@ packages:
 
 # Export ImageResponse from takumi-js
 
-`ImageResponse` and `ImageResponseOptions` are now exported directly from `takumi-js`. `takumi-js/response` remains available for existing imports.
+`ImageResponse`, `ImageResponseOptions`, and `ImageResponseResult` are now exported directly from `takumi-js`. `takumi-js/response` remains available for existing imports.
+
+```ts
+// Before
+import { ImageResponse } from "takumi-js/response";
+
+// After
+import { ImageResponse } from "takumi-js";
+```

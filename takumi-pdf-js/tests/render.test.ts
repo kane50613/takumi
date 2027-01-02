@@ -703,11 +703,12 @@ test("imageLimits covers a JPEG the PDF can embed without decoding", async () =>
 test("warns with hints for common pdf and metadata option mistakes", async () => {
   const warnings: string[] = [];
   const pdfRenderer = new PdfRenderer();
-  await pdfRenderer.render("<p>Hi</p>", {
+  const options = {
     bookmarks: true,
     metadata: { author: "Jane", subject: "Report", language: "en" },
     onWarning: (w: { message: string }) => warnings.push(w.message),
-  } as never);
+  };
+  await Reflect.apply(pdfRenderer.render, pdfRenderer, ["<p>Hi</p>", options]);
 
   expect(warnings.some((m) => m.includes("outline: true"))).toBe(true);
   expect(warnings.some((m) => m.includes("authors"))).toBe(true);
