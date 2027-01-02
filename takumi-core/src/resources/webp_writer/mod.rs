@@ -335,7 +335,7 @@ impl Trial {
   fn predicted(mut bits: Bits, pixels: &[Pixel], width: usize, by_block: bool, fast: bool) -> Self {
     let by_block = THOROUGH && by_block;
     let modes = if by_block {
-      block_modes(pixels, width)
+      block_modes(pixels, width, fast)
     } else {
       vec![[0, 2, 0, 255]]
     };
@@ -349,7 +349,7 @@ impl Trial {
     if green_explains(&pixels) {
       subtract_green(&mut pixels, &mut bits);
     }
-    if by_block && let Some(factors) = color_factors(&pixels, width) {
+    if by_block && let Some(factors) = color_factors(&pixels, width, fast) {
       bits.write(0b011 | ((BLOCK.ilog2() - 2) << 3), 6);
       bits.picture(&factors, stride);
       subtract_colors(&mut pixels, width, &factors);
