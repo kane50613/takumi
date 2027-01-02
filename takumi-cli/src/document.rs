@@ -216,7 +216,7 @@ impl Document {
         let options = self.render_options(viewport, watched, image_snapshot);
         let tree_warnings = options.warnings.clone();
         let cache = options.cache.clone();
-        let boxes = options.into_render_tree();
+        let boxes = options.into_unculled_render_tree();
         let needs = boxes.needs();
         (boxes, needs, tree_warnings, cache)
       },

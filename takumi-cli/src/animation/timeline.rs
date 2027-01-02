@@ -24,17 +24,22 @@ use takumi_core::{budget::MAX_FRAMES, layout::tree::Boxes, style::AnimationSpan}
 
 use crate::{document::Document, input::UsageError, logger, product::Images};
 
-/// Summary of running CSS animations discovered on a document's styled box tree.
+/// Summary of running CSS animations and timed (`data-start` / `data-duration`) elements.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub(crate) struct TimelineSummary {
-  /// Latest whole-millisecond end time among finite running animations.
+  /// Latest whole-millisecond end time among finite running animations and timed elements.
   pub(crate) max_finite_end_ms: Option<u64>,
+  /// Latest finite end time among timed (`data-start` / `data-duration`) elements.
+  pub(crate) max_timed_end_ms: Option<u64>,
+  /// Whether the document carries any `data-start` or `data-duration` element.
+  pub(crate) has_timed_elements: bool,
   /// Longest single full cycle among infinite running animations (`2 * duration` for alternating).
   pub(crate) max_infinite_period_ms: Option<u64>,
   /// Full cycle periods (in milliseconds) of zero-delay infinite running animations.
   pub(crate) infinite_cycles_ms: Vec<u64>,
-  /// Conservative `[start_ms, end_ms)` intervals where a running CSS animation can change state.
-  /// Infinite animations use `u64::MAX` as `end_ms`.
+  /// Conservative `[start_ms, end_ms)` intervals where the render can change state.
+  /// Timed element cuts appear as zero-width `(cut_ms, cut_ms)` intervals; infinite animations
+  /// use `u64::MAX` as `end_ms`.
   pub(crate) active_intervals: Vec<(u64, u64)>,
 }
 
@@ -76,6 +81,11 @@ impl TimelineSummary {
     let Some(finite_end) = self.max_finite_end_ms else {
       return 0;
     };
+    // Timed elements use half-open `[start, end)`, so step back 1 ms when a timed element sets
+    // the film's end to land on the last scene's settled frame instead of an empty stage.
+    if self.max_timed_end_ms == Some(finite_end) && finite_end > 0 {
+      return finite_end - 1;
+    }
     if self.infinite_cycles_ms.is_empty() {
       return finite_end;
     }
@@ -150,7 +160,7 @@ impl TimelineWindow {
         let Some(auto_end) = summary.auto_duration_ms() else {
           return Err(
             UsageError(
-              "no running CSS animation was found in the document. Pass `--duration`, such as `--duration 3s`, or write a still image."
+              "no running CSS animation or timed element was found in the document. Pass `--duration`, such as `--duration 3s`, or write a still image."
                 .into(),
             )
             .into(),
@@ -265,7 +275,8 @@ pub(crate) fn format_timestamp(ms: u64) -> String {
   format!("{:.2}s", ms as f64 / 1000.0)
 }
 
-/// Resolves the document's styled tree once and summarizes every running CSS animation.
+/// Resolves the document's styled tree once and summarizes every running CSS animation and
+/// timed element (`data-start` / `data-duration`).
 pub(crate) fn inspect_timeline(
   document: &Document,
   viewport: Viewport,
@@ -273,10 +284,10 @@ pub(crate) fn inspect_timeline(
   images: &Images,
 ) -> TimelineSummary {
   let options = document.render_options(viewport, fonts, images.clone());
-  inspect_boxes(&options.into_render_tree())
+  inspect_boxes(&options.into_unculled_render_tree())
 }
 
-/// Summarizes every running CSS animation on an already-resolved styled box tree.
+/// Summarizes every running CSS animation and timed window on an already-resolved styled box tree.
 pub(crate) fn inspect_boxes(boxes: &Boxes) -> TimelineSummary {
   let mut summary = TimelineSummary::default();
   collect_boxes(boxes, &mut summary);
@@ -284,34 +295,60 @@ pub(crate) fn inspect_boxes(boxes: &Boxes) -> TimelineSummary {
 }
 
 fn collect_boxes(boxes: &Boxes, summary: &mut TimelineSummary) {
+  let bump = |slot: &mut Option<u64>, v: u64| *slot = Some(slot.map_or(v, |cur| cur.max(v)));
+
+  for (start_ms, end_ms) in boxes.timed_windows() {
+    summary.has_timed_elements = true;
+    if start_ms > 0 {
+      summary.active_intervals.push((start_ms, start_ms));
+    }
+    if let Some(end_ms) = end_ms {
+      if end_ms > 0 {
+        summary.active_intervals.push((end_ms, end_ms));
+      }
+      bump(&mut summary.max_finite_end_ms, end_ms);
+      bump(&mut summary.max_timed_end_ms, end_ms);
+    }
+  }
+
   let canvas_iter = boxes.root().canvas_background().into_iter();
   for box_ref in canvas_iter.chain(boxes.root().descendants()) {
+    let (offset, clip_end) = box_ref.context.timed_window();
     for span in box_ref.context.animation_spans() {
       match span {
         AnimationSpan::Static => {}
         AnimationSpan::Finite { start_ms, end_ms } => {
-          summary.max_finite_end_ms = Some(
-            summary
-              .max_finite_end_ms
-              .map_or(end_ms, |cur| cur.max(end_ms)),
-          );
-          summary.active_intervals.push((start_ms, end_ms));
+          let doc_start = offset.saturating_add(start_ms);
+          let mut doc_end = offset.saturating_add(end_ms);
+          if let Some(limit) = clip_end {
+            if doc_start >= limit {
+              continue;
+            }
+            doc_end = doc_end.min(limit);
+          }
+          bump(&mut summary.max_finite_end_ms, doc_end);
+          summary.active_intervals.push((doc_start, doc_end));
         }
         AnimationSpan::Infinite {
           start_ms,
           cycle_ms,
           aligned,
         } => {
-          if aligned && cycle_ms > 0 {
+          let doc_start = offset.saturating_add(start_ms);
+          if let Some(limit) = clip_end {
+            if doc_start < limit {
+              summary.active_intervals.push((doc_start, limit));
+            }
+            continue;
+          }
+          if aligned && offset == 0 && cycle_ms > 0 {
             summary.infinite_cycles_ms.push(cycle_ms);
           }
-          let period = start_ms.saturating_add(cycle_ms).min(u64::from(u32::MAX));
-          summary.max_infinite_period_ms = Some(
-            summary
-              .max_infinite_period_ms
-              .map_or(period, |cur| cur.max(period)),
+          bump(
+            &mut summary.max_infinite_period_ms,
+            doc_start.saturating_add(cycle_ms).min(u64::from(u32::MAX)),
           );
-          summary.active_intervals.push((start_ms, u64::MAX));
+          summary.active_intervals.push((doc_start, u64::MAX));
         }
       }
     }
@@ -879,26 +916,38 @@ mod tests {
       max_infinite_period_ms: Some(1000),
       infinite_cycles_ms: vec![1000],
       active_intervals: vec![(0, 2600), (0, u64::MAX)],
+      ..TimelineSummary::default()
     };
     assert_eq!(both.auto_duration_ms(), Some(2600));
     assert_eq!(both.settled_time_ms(), 3000);
 
     let infinite_only = TimelineSummary {
-      max_finite_end_ms: None,
       max_infinite_period_ms: Some(2000),
       infinite_cycles_ms: vec![2000],
       active_intervals: vec![(0, u64::MAX)],
+      ..TimelineSummary::default()
     };
     assert_eq!(infinite_only.auto_duration_ms(), Some(2000));
     assert_eq!(infinite_only.settled_time_ms(), 0);
 
     let finite_only = TimelineSummary {
       max_finite_end_ms: Some(800),
-      max_infinite_period_ms: None,
-      infinite_cycles_ms: vec![],
       active_intervals: vec![(200, 800)],
+      ..TimelineSummary::default()
     };
     assert_eq!(finite_only.settled_time_ms(), 800);
+
+    let timed_scenes = TimelineSummary {
+      max_finite_end_ms: Some(7000),
+      max_timed_end_ms: Some(7000),
+      has_timed_elements: true,
+      active_intervals: vec![(3000, 3000), (7000, 7000)],
+      ..TimelineSummary::default()
+    };
+    assert_eq!(timed_scenes.settled_time_ms(), 6999);
+    assert!(timed_scenes.is_same_frame(0, 2967));
+    assert!(!timed_scenes.is_same_frame(2967, 3000));
+    assert!(timed_scenes.is_same_frame(3000, 6967));
 
     let none = TimelineSummary::default();
     assert_eq!(none.auto_duration_ms(), None);
@@ -909,9 +958,8 @@ mod tests {
   fn active_intervals_dedup_pre_delay_and_post_end_only() {
     let summary = TimelineSummary {
       max_finite_end_ms: Some(1000),
-      max_infinite_period_ms: None,
-      infinite_cycles_ms: vec![],
       active_intervals: vec![(200, 1000)],
+      ..TimelineSummary::default()
     };
     assert!(summary.is_same_frame(0, 100));
     assert!(summary.is_same_frame(100, 199));

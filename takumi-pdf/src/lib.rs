@@ -263,8 +263,11 @@ pub fn needs(mut document: RenderOptions<'_>, page: Option<PageOptions>) -> Rend
   let viewport = measured_viewport(&document, page);
 
   substitute_counter_characters(&mut node);
-  Boxes::from_initial_containing_block(&document.root_style(viewport), fill_root(node, viewport))
-    .needs()
+  Boxes::from_initial_containing_block(
+    &document.root_style(viewport).without_timed_culling(),
+    fill_root(node, viewport),
+  )
+  .needs()
 }
 
 /// The viewport a tree is measured in: a band's on `page`, else the document's own.
