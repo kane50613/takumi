@@ -18,6 +18,8 @@ use rustc_hash::{FxHashMap, FxHashSet};
 #[cfg(feature = "fragmentation")]
 use smallvec::SmallVec;
 
+#[cfg(feature = "native-motion")]
+use crate::style::{has_3d_transform, resolve_3d_transform, warn_preserve_3d};
 use crate::{
   error::Result,
   geometry::{ComputedLayout, Point, Size},
@@ -374,28 +376,58 @@ fn build_layers<'a>(
       continue;
     }
 
+    #[cfg(feature = "native-motion")]
+    warn_preserve_3d(&current.context);
+
     let placed = visit.base.paint_offset + layout.location;
-    // A transform or containment applies to no box that is not atomic.
-    let local_transform = if layer.is_some() {
-      Affine::IDENTITY
-    } else {
-      current
-        .context
-        .local_transform(layout.size.width, layout.size.height)
+    #[cfg(feature = "native-motion")]
+    let mut projective_layer = None;
+    let (current_transform, next_paint_offset) = {
+      #[cfg(feature = "native-motion")]
+      let is_3d = layer.is_none() && has_3d_transform(&current.context.style);
+      #[cfg(not(feature = "native-motion"))]
+      let is_3d = false;
+      if is_3d {
+        #[cfg(feature = "native-motion")]
+        {
+          let Some((current_t, next_off, proj)) =
+            resolve_3d_transform(current, layout, layout_results, visit.base.transform)
+          else {
+            continue;
+          };
+          projective_layer = proj;
+          (current_t, next_off)
+        }
+        #[cfg(not(feature = "native-motion"))]
+        {
+          (visit.base.transform, placed)
+        }
+      } else {
+        // A transform or containment applies to no box that is not atomic.
+        let local_transform = if layer.is_some() {
+          Affine::IDENTITY
+        } else {
+          current
+            .context
+            .local_transform(layout.size.width, layout.size.height)
+        };
+        let mut current_transform = visit.base.transform;
+        current_transform *= Affine::translation(layout.location.x, layout.location.y);
+        current_transform *= local_transform;
+        let offset = if layer.is_some() {
+          placed
+        } else {
+          current
+            .context
+            .style
+            .paint_offset_after_translation(placed, local_transform)
+        };
+        (current_transform, offset)
+      }
     };
-    let mut current_transform = visit.base.transform;
-    current_transform *= Affine::translation(layout.location.x, layout.location.y);
-    current_transform *= local_transform;
     let child_base = ChildBase {
       transform: current_transform,
-      paint_offset: if layer.is_some() {
-        placed
-      } else {
-        current
-          .context
-          .style
-          .paint_offset_after_translation(placed, local_transform)
-      },
+      paint_offset: next_paint_offset,
       #[cfg(feature = "fragmentation")]
       page_top: visit.base.page_top,
       #[cfg(feature = "fragmentation")]
@@ -412,6 +444,19 @@ fn build_layers<'a>(
         clip.apply(&mut properties, visit.state, &current.subtree())
       }
       _ => visit.state,
+    };
+    #[cfg(feature = "native-motion")]
+    let state = if let Some(proj_layer) = projective_layer {
+      let mut state = state;
+      state.effect = Some(properties.add_projective_effect(
+        proj_layer,
+        state.effect,
+        state.clip,
+        current.subtree(),
+      ));
+      state
+    } else {
+      state
     };
     let line_clamp_float_clip = LineClampFloatClip::of(&current.context, layout, current_transform)
       .or(visit.line_clamp_float_clip);

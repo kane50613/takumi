@@ -138,6 +138,8 @@ impl Emitter<'_> {
       surface,
       owners: &owners,
       current: Affine::IDENTITY,
+      #[cfg(feature = "native-motion")]
+      space: Affine::IDENTITY,
       entries: Vec::new(),
       error: None,
     };
@@ -427,6 +429,8 @@ enum Entered {
   Space {
     pushed: usize,
     current: Affine,
+    #[cfg(feature = "native-motion")]
+    space: Affine,
     window: Window,
   },
   /// A `filter`, with the one around it.
@@ -440,6 +444,8 @@ struct ChunkWriter<'w, 'a, 's, 'pdf> {
   owners: &'w [Option<&'a NodePaint>],
   /// The transform the pushed surface states add to the scene's space.
   current: Affine,
+  #[cfg(feature = "native-motion")]
+  space: Affine,
   entries: Vec<Entered>,
   error: Option<PdfError>,
 }
@@ -449,7 +455,11 @@ impl<'a> ChunkWriter<'_, 'a, '_, '_> {
   fn place(&mut self, paint: &NodePaint) -> Option<(BoxRef<'a>, BoxFrame, usize)> {
     let node = paint.resolve(self.emitter.scene.boxes);
     let layout = paint.layout(self.emitter.scene.results).ok()?;
-    let relative = self.current.invert().unwrap_or(Affine::IDENTITY) * paint.transform;
+    #[cfg(feature = "native-motion")]
+    let world = self.space * paint.transform;
+    #[cfg(not(feature = "native-motion"))]
+    let world = paint.transform;
+    let relative = self.current.invert().unwrap_or(Affine::IDENTITY) * world;
 
     if relative.only_translation() {
       let origin = Point {
@@ -468,7 +478,11 @@ impl<'a> ChunkWriter<'_, 'a, '_, '_> {
   /// transform when placing it pushed one, or through the transform a clip pushed around it.
   fn line_frame(&self, paint: &NodePaint, frame: BoxFrame, pushed: usize) -> Option<LineFrame> {
     let (transform, left) = if pushed > 0 {
-      (paint.transform, 0.0)
+      #[cfg(feature = "native-motion")]
+      let world = self.space * paint.transform;
+      #[cfg(not(feature = "native-motion"))]
+      let world = paint.transform;
+      (world, 0.0)
     } else if self.current.is_identity() {
       return None;
     } else {
@@ -484,7 +498,15 @@ impl<'a> ChunkWriter<'_, 'a, '_, '_> {
 
   /// Writes one chunk under the states already pushed.
   fn emit(&mut self, chunk: &PaintChunk<'a>) {
-    if self.error.is_some() || self.emitter.window.excludes_bounds(chunk.node.paint_bounds) {
+    #[cfg(feature = "native-motion")]
+    let world_bounds = if self.space == Affine::IDENTITY {
+      chunk.node.paint_bounds
+    } else {
+      chunk.node.paint_bounds.and_then(|b| b.mapped(self.space))
+    };
+    #[cfg(not(feature = "native-motion"))]
+    let world_bounds = chunk.node.paint_bounds;
+    if self.error.is_some() || self.emitter.window.excludes_bounds(world_bounds) {
       return;
     }
     let Some((node, frame, pushed)) = self.place(chunk.node) else {
@@ -572,10 +594,16 @@ impl<'a> ChunkWriter<'_, 'a, '_, '_> {
       Some(Entered::Space {
         pushed,
         current,
+        #[cfg(feature = "native-motion")]
+        space,
         window,
       }) => {
         pop_transforms(self.surface, pushed);
         self.current = current;
+        #[cfg(feature = "native-motion")]
+        {
+          self.space = space;
+        }
         self.emitter.window = window;
       }
       Some(Entered::Filter(outer)) => self.emitter.color_filter = outer,
@@ -587,7 +615,13 @@ impl<'a> ChunkWriter<'_, 'a, '_, '_> {
 impl PropertySink for ChunkWriter<'_, '_, '_, '_> {
   fn push_clip(&mut self, _id: ClipId, clip: &ClipNode) {
     let (current, window) = (self.current, self.emitter.window);
-    let relative = current.invert().unwrap_or(Affine::IDENTITY) * clip.transform;
+    #[cfg(feature = "native-motion")]
+    let space = self.space;
+    #[cfg(feature = "native-motion")]
+    let world_clip = space * clip.transform;
+    #[cfg(not(feature = "native-motion"))]
+    let world_clip = clip.transform;
+    let relative = current.invert().unwrap_or(Affine::IDENTITY) * world_clip;
     let mut pushed = 0;
     let Some(shape) = clip.kind.shape() else {
       return;
@@ -600,7 +634,7 @@ impl PropertySink for ChunkWriter<'_, '_, '_, '_> {
     } else {
       self.surface.push_transform(&relative);
       pushed += 1;
-      self.current = clip.transform;
+      self.current = world_clip;
       Point::ZERO
     };
 
@@ -635,6 +669,8 @@ impl PropertySink for ChunkWriter<'_, '_, '_, '_> {
     self.entries.push(Entered::Space {
       pushed,
       current,
+      #[cfg(feature = "native-motion")]
+      space,
       window,
     });
   }
@@ -648,6 +684,46 @@ impl PropertySink for ChunkWriter<'_, '_, '_, '_> {
   fn begin_effect(&mut self, id: EffectId, effect: &EffectNode) {
     let owner = self.owners[id.index()];
 
+    #[cfg(feature = "native-motion")]
+    if let EffectKind::Projective(pid) = effect.kind {
+      let (current, space, window) = (self.current, self.space, self.emitter.window);
+      if let Some(owner) = owner {
+        let node = owner.resolve(self.emitter.scene.boxes);
+        node
+          .context
+          .resources
+          .warnings()
+          .push_once("pdf-perspective", || WarningKind::UnsupportedValue {
+            message:
+              "PDF does not support 3D perspective transforms; using a 2D affine approximation."
+                .to_owned(),
+          });
+      }
+      let affine = self
+        .emitter
+        .scene
+        .properties
+        .projective(pid)
+        .best_affine()
+        .unwrap_or(Affine::IDENTITY);
+      let world = space * affine;
+      let relative = current.invert().unwrap_or(Affine::IDENTITY) * world;
+      let mut pushed = 0;
+      if relative != Affine::IDENTITY {
+        self.surface.push_transform(&relative);
+        pushed += 1;
+        self.current = world;
+      }
+      self.space = world;
+      self.entries.push(Entered::Space {
+        pushed,
+        current,
+        space,
+        window,
+      });
+      return;
+    }
+
     if effect.kind != EffectKind::Group
       && let Some(owner) = owner
     {
@@ -659,6 +735,8 @@ impl PropertySink for ChunkWriter<'_, '_, '_, '_> {
       return self.entries.push(Entered::Filter(outer));
     }
     let (current, window) = (self.current, self.emitter.window);
+    #[cfg(feature = "native-motion")]
+    let space = self.space;
     let mut pushed = 0;
 
     if let Some(owner) = owner {
@@ -668,7 +746,14 @@ impl PropertySink for ChunkWriter<'_, '_, '_, '_> {
 
       if let Some((_, frame, transformed)) = self.place(owner) {
         if transformed > 0 {
-          self.current = owner.transform;
+          #[cfg(feature = "native-motion")]
+          {
+            self.current = space * owner.transform;
+          }
+          #[cfg(not(feature = "native-motion"))]
+          {
+            self.current = owner.transform;
+          }
         }
         pushed += transformed + self.emitter.push_mask(node, frame, self.surface);
       }
@@ -676,6 +761,8 @@ impl PropertySink for ChunkWriter<'_, '_, '_, '_> {
     self.entries.push(Entered::Space {
       pushed,
       current,
+      #[cfg(feature = "native-motion")]
+      space,
       window,
     });
   }

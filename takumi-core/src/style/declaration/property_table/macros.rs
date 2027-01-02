@@ -52,6 +52,18 @@ macro_rules! define_style {
 
     }
   };
+  (@internal true) => { true };
+  (@internal) => { false };
+  (@style_builder $(#[$cfg:meta])* $name:ident, $ty:ty, true) => {};
+  (@style_builder $(#[$cfg:meta])* $name:ident, $ty:ty) => {
+    paste! {
+      $(#[$cfg])*
+      #[doc = concat!("Sets `", stringify!($name), "`.")]
+      pub fn $name(self, value: impl Into<$ty>) -> Self {
+        self.with(StyleDeclaration::[<$name:camel>](value.into()))
+      }
+    }
+  };
   (@anon_group $initial:ident, $group:ident, [] => $($body:tt)*) => {
     Rc::clone(&$initial.$group)
   };
@@ -119,6 +131,7 @@ macro_rules! define_style {
               $(where missing = $missing:tt)?
               $(where anonymous = $longhand_anonymous:literal)?
               $(where builder = $longhand_builder:ident)?
+              $(where internal = $longhand_internal:literal)?
               $(where non_negative = $longhand_non_negative:literal)?
               $(where parse = $longhand_parse:path)?
               $(where mode = $longhand_mode:ident)?
@@ -188,6 +201,12 @@ macro_rules! define_style {
         /// Whether each longhand inherits, which decides what `unset` resets it to.
         pub(in crate::style) const INHERITED: [bool; Self::COUNT] = [
           $($($(#[$longhand_cfg])* { let _ = stringify!($longhand); $group_ty::INHERITED },)*)*
+          $({ let _ = stringify!($transient); false },)*
+        ];
+
+        /// Whether each longhand is an internal backing field excluded from CSS name lookup and docs.
+        pub(in crate::style) const INTERNAL: [bool; Self::COUNT] = [
+          $($($(#[$longhand_cfg])* { let _ = stringify!($longhand); define_style!(@internal $($longhand_internal)?) },)*)*
           $({ let _ = stringify!($transient); false },)*
         ];
 
@@ -501,7 +520,37 @@ macro_rules! define_style {
         pub(crate) fn target_longhands(self) -> PropertyMask {
           match self {
             Self::Ignored | Self::Custom => PropertyMask::default(),
-            Self::Longhand(property) => [property].into_iter().collect(),
+            Self::Longhand(property) => {
+              #[cfg(feature = "native-motion")]
+              match property {
+                LonghandId::TransformOrigin => {
+                  return PropertyMask::from_longhands(&[
+                    LonghandId::TransformOrigin,
+                    LonghandId::TransformOriginZ,
+                  ]);
+                }
+                LonghandId::Translate => {
+                  return PropertyMask::from_longhands(&[
+                    LonghandId::Translate,
+                    LonghandId::TranslateZ,
+                  ]);
+                }
+                LonghandId::Rotate => {
+                  return PropertyMask::from_longhands(&[
+                    LonghandId::Rotate,
+                    LonghandId::RotateAxis,
+                  ]);
+                }
+                LonghandId::Scale => {
+                  return PropertyMask::from_longhands(&[
+                    LonghandId::Scale,
+                    LonghandId::ScaleZ,
+                  ]);
+                }
+                _ => {}
+              }
+              [property].into_iter().collect()
+            }
             Self::Shorthand(property) => {
               const TARGETS: &[PropertyMask] = &[
                 $($(#[$shorthand_cfg])* PropertyMask::from_longhands(&[$(LonghandId::$target),+]),)*
@@ -515,11 +564,7 @@ macro_rules! define_style {
 
       impl Style {
         $($(
-          $(#[$longhand_cfg])*
-          #[doc = concat!("Sets `", stringify!($longhand), "`.")]
-          pub fn $longhand(self, value: impl Into<$longhand_ty>) -> Self {
-            self.with(StyleDeclaration::[<$longhand:camel>](value.into()))
-          }
+          define_style!(@style_builder $(#[$longhand_cfg])* $longhand, $longhand_ty $(, $longhand_internal)?);
         )*)*
 
         $(

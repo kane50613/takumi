@@ -238,6 +238,16 @@ impl ComputedStyle {
       || self.misc3_data.rotate.is_some()
       || self.misc4_data.translate.is_some()
       || self.misc3_data.scale.is_some()
+      || {
+        #[cfg(feature = "native-motion")]
+        {
+          crate::style::has_3d_transform_related_property(self)
+        }
+        #[cfg(not(feature = "native-motion"))]
+        {
+          false
+        }
+      }
   }
 
   /// Blink's `UpdateForPaintOffsetTranslation`; `local` is the box's transform.
@@ -598,6 +608,33 @@ impl ComputedStyle {
   }
 }
 impl BoxStyle {
+  #[cfg(feature = "native-motion")]
+  pub(crate) fn offset_path_affine(
+    &self,
+    ox: f32,
+    oy: f32,
+    width: f32,
+    height: f32,
+  ) -> Option<Affine> {
+    let style = &self.style;
+    let zoom = self.zoom();
+    let path = style.misc3_data.offset_path.as_ref()?;
+    let (point, tangent) = path.sample(
+      &style.misc3_data.offset_distance,
+      &style.misc3_data.offset_position,
+      zoom,
+      self.offset_path_box(CoreSize { width, height }),
+      self.resources.motion_paths(),
+    )?;
+    let mut motion = Affine::translation(point.x - ox, point.y - oy)
+      * Affine::rotation(style.misc3_data.offset_rotate.resolve(tangent));
+    if let Some((anchor_x, anchor_y)) = style.misc3_data.offset_anchor.resolve(zoom, width, height)
+    {
+      motion *= Affine::translation(ox - anchor_x, oy - anchor_y);
+    }
+    Some(motion)
+  }
+
   /// The local transform of a box of `width` by `height`, in CSS Transforms 2 order around
   /// `transform-origin`.
   pub fn local_transform(&self, width: f32, height: f32) -> Affine {

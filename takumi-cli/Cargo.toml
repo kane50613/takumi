@@ -58,7 +58,7 @@ features = ["css-catalog", "paint-tree"]
 [dependencies.takumi-pdf]
 path = "../takumi-pdf"
 version = "0.27.0"
-features = ["rayon", "page-scenes"]
+features = ["rayon", "page-scenes", "native-motion"]
 
 [dependencies.brotli-decompressor]
 workspace = true

@@ -1,6 +1,6 @@
 //! Canvas operations and image blending.
 
-mod blit;
+pub(crate) mod blit;
 mod composite;
 mod gradient;
 mod mask;
@@ -386,6 +386,32 @@ impl Canvas {
       )),
       offset,
     }
+  }
+
+  /// Ends `subcanvas` and warps it onto this canvas through its projective homography.
+  #[cfg(feature = "native-motion")]
+  #[cold]
+  #[inline(never)]
+  pub(crate) fn finish_projective(
+    &mut self,
+    subcanvas: CanvasSubcanvas,
+    output: crate::projective::ProjectiveOutput,
+    mode: BlendMode,
+  ) {
+    let pixmap = self.take_subcanvas(subcanvas);
+    let clip = self.constraint_mask_stack.last().map(|entry| MaskView {
+      mask: &entry.mask,
+      origin: entry.origin,
+      canvas_origin: self.origin,
+    });
+    crate::projective::finish_projective(
+      output,
+      &mut self.image.as_mut(),
+      self.origin,
+      clip,
+      pixmap.as_ref(),
+      mode,
+    );
   }
 
   /// Ends `subcanvas` without compositing it, returning what was painted into it.

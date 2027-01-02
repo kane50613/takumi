@@ -25,6 +25,7 @@ backdrop-opacity	#% --backdrop-opacity --opacity *	$backdrop-opacity:opacity({})
 backdrop-saturate	#% --backdrop-saturate --saturate *	$backdrop-saturate:saturate({});=-webkit-backdrop-filter;=backdrop-filter
 backdrop-sepia		$backdrop-sepia:sepia(100%);=-webkit-backdrop-filter;=backdrop-filter
 backdrop-sepia	#% --backdrop-sepia --sepia *	$backdrop-sepia:sepia({});=-webkit-backdrop-filter;=backdrop-filter
+backface	=visible =hidden	backface-visibility:{}
 basis	s --flex-basis --spacing --container *	flex-basis:{}
 bg	--background-color --color *	background-color:{}
 bg	--background-image image url =none	background-image:{}
@@ -338,6 +339,9 @@ pb	s --padding --spacing *	padding-bottom:{}
 pbe	s --padding --spacing *	padding-block-end:{}
 pbs	s --padding --spacing *	padding-block-start:{}
 pe	s --padding --spacing *	padding-inline-end:{}
+perspective	--perspective * =none	perspective:{}
+perspective-origin	* =bottom =bottom-left:0_100% =bottom-right:100%_100% =center =left:0 =right:100% =top =top-left:0_0 =top-right:100%_0	perspective-origin:{}
+perspective-origin	--perspective-origin	perspective-origin:{};perspective:{}	1
 pl	s --padding --spacing *	padding-left:{}
 place-content	=center =start =end =center-safe:safe_center =end-safe:safe_end =between:space-between =around:space-around =evenly:space-evenly =baseline =stretch	place-content:{}
 place-items	=center =start =end =center-safe:safe_center =end-safe:safe_end =baseline =stretch	place-items:{}
@@ -451,6 +455,7 @@ top	- s --inset --spacing *	top:{}
 tracking	- --tracking *	$tracking:{};letter-spacing:{}
 transform		=transform
 transform	* =none	transform:{}
+transform	=flat =3d:preserve-3d	transform-style:{}
 transform-cpu		=transform
 transform-gpu		transform:translateZ(0) var($rotate-x, ) var($rotate-y, ) var($rotate-z, ) var($skew-x, ) var($skew-y, )
 transition		transition-property:color, background-color, border-color, outline-color, text-decoration-color, fill, stroke, --tw-gradient-from, --tw-gradient-via, --tw-gradient-to, opacity, box-shadow, transform, translate, scale, rotate, filter, -webkit-backdrop-filter, backdrop-filter, display, content-visibility, overlay, pointer-events;=transition-timing-function;=transition-duration

@@ -115,6 +115,13 @@ impl PropertyId {
       .unwrap_or(PropertyId::Ignored)
   }
 
+  pub(in crate::style) const fn is_internal(self) -> bool {
+    match self {
+      Self::Longhand(id) => LonghandId::INTERNAL[id.index()],
+      _ => false,
+    }
+  }
+
   const fn normalized_name(self) -> &'static str {
     match self {
       Self::Longhand(id) => LonghandId::SNAKE_NAMES[id.index()],
@@ -131,11 +138,13 @@ impl PropertyId {
       let mut entries = [PropertyId::Ignored; SLOTS];
       let mut names = PropertyId::NAMED;
       while let [property, rest @ ..] = names {
-        let mut slot = hash_ascii_case_insensitive(property.normalized_name()) as usize % SLOTS;
-        while !matches!(entries[slot], PropertyId::Ignored) {
-          slot = (slot + 1) % SLOTS;
+        if !property.is_internal() {
+          let mut slot = hash_ascii_case_insensitive(property.normalized_name()) as usize % SLOTS;
+          while !matches!(entries[slot], PropertyId::Ignored) {
+            slot = (slot + 1) % SLOTS;
+          }
+          entries[slot] = *property;
         }
-        entries[slot] = *property;
         names = rest;
       }
       entries
@@ -425,6 +434,38 @@ impl PropertyId {
         }
 
         let mut declarations = match self {
+          #[cfg(feature = "native-motion")]
+          Self::Longhand(LonghandId::TransformOrigin) => {
+            let pos = crate::style::PositionValue::parse_origin(input)?;
+            let z = input
+              .try_value(crate::style::Length::parse_fixed)
+              .unwrap_or_else(|_| crate::style::Length::zero());
+            smallvec![
+              StyleDeclaration::TransformOrigin(pos),
+              StyleDeclaration::TransformOriginZ(z),
+            ]
+          }
+          #[cfg(feature = "native-motion")]
+          Self::Longhand(LonghandId::Translate) => {
+            let (xy, z) = crate::style::parse_translate_3d(input)?;
+            smallvec![
+              StyleDeclaration::Translate(xy),
+              StyleDeclaration::TranslateZ(z),
+            ]
+          }
+          #[cfg(feature = "native-motion")]
+          Self::Longhand(LonghandId::Rotate) => {
+            let (angle, axis) = crate::style::parse_rotate_3d(input)?;
+            smallvec![
+              StyleDeclaration::Rotate(angle),
+              StyleDeclaration::RotateAxis(axis),
+            ]
+          }
+          #[cfg(feature = "native-motion")]
+          Self::Longhand(LonghandId::Scale) => {
+            let (xy, z) = crate::style::parse_scale_3d(input)?;
+            smallvec![StyleDeclaration::Scale(xy), StyleDeclaration::ScaleZ(z),]
+          }
           Self::Longhand(property) => smallvec![property.parse_value(input)?],
           Self::Shorthand(property) => property.parse_values(input)?,
           _ => ParsedDeclarations::new(),
@@ -531,7 +572,11 @@ mod lookup_tests {
   fn all_property_names_resolve_to_their_own_ids() {
     for &property in PropertyId::NAMED {
       let name = property.normalized_name();
-      assert_eq!(PropertyId::resolve(name), Some(property), "{name}");
+      if property.is_internal() {
+        assert_eq!(PropertyId::resolve(name), None, "{name}");
+      } else {
+        assert_eq!(PropertyId::resolve(name), Some(property), "{name}");
+      }
     }
   }
 }

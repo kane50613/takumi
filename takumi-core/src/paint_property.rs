@@ -10,6 +10,8 @@
 
 use std::{collections::HashMap, iter::successors, rc::Rc, sync::Arc};
 
+#[cfg(feature = "native-motion")]
+use crate::style::{ProjectiveId, ProjectiveLayer};
 use crate::{
   context::{BoxStyle, ResolvedStyle},
   geometry::{ComputedLayout, Point, Size},
@@ -105,13 +107,16 @@ pub struct EffectNode {
   pub content_bounds: Option<SceneBounds>,
 }
 
-/// Blink's separate normal and filter effects.
+/// Blink's separate normal, filter, and projective effects.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum EffectKind {
   /// Opacity, blending, backdrop filters, and masks.
   Group,
   /// The element's foreground filter.
   Filter,
+  /// A flat isolated layer composited through a 3×3 projective map (`PropertyTrees::projective`).
+  #[cfg(feature = "native-motion")]
+  Projective(ProjectiveId),
 }
 
 /// The clip and effect a draw paints under.
@@ -328,6 +333,8 @@ pub(crate) struct ContainerContents {
 pub struct PropertyTrees {
   clips: Vec<ClipNode>,
   effects: Vec<EffectNode>,
+  #[cfg(feature = "native-motion")]
+  projectives: Vec<ProjectiveLayer>,
   /// The copy of each clip path under each other parent it was moved to.
   moved_paths: HashMap<(ClipId, Option<ClipId>), ClipId>,
   /// The shape of each `clip-path`, by what it resolves from.
@@ -398,6 +405,33 @@ impl PropertyTrees {
   /// The effect `id` names.
   pub fn effect(&self, id: EffectId) -> &EffectNode {
     &self.effects[id.0]
+  }
+
+  /// Adds a projective layer effect node and returns its effect id.
+  #[cfg(feature = "native-motion")]
+  pub(crate) fn add_projective_effect(
+    &mut self,
+    layer: ProjectiveLayer,
+    parent: Option<EffectId>,
+    output_clip: Option<ClipId>,
+    owner: std::ops::Range<usize>,
+  ) -> EffectId {
+    let pid = ProjectiveId(self.projectives.len() as u32);
+    self.projectives.push(layer);
+    self.add_effect(EffectNode {
+      kind: EffectKind::Projective(pid),
+      parent,
+      output_clip,
+      owner,
+      bounds: None,
+      content_bounds: None,
+    })
+  }
+
+  /// The projective layer `id` names.
+  #[cfg(feature = "native-motion")]
+  pub fn projective(&self, id: ProjectiveId) -> ProjectiveLayer {
+    self.projectives[id.0 as usize]
   }
 
   /// How many effects the trees hold.

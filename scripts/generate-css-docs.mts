@@ -139,7 +139,7 @@ function compactAnnotation(prop: PropertyEntry): string | null {
       return `${vals} (sticky: in flow, no scroll)`;
     }
     if (prop.name === "transform") {
-      return `${vals} (3D: z=0/scale3d/rotateZ/2D matrix3d; no rotateX/Y/3d/perspective)`;
+      return `${vals} (3D perspective in CLI/Node/Rust raster; 2D-equivalent only in WASM, affine fallback in SVG/PDF)`;
     }
     if (prop.name === "contain") {
       return `${vals} (no size/inline-size/strict)`;

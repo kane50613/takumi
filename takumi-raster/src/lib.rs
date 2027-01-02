@@ -57,6 +57,8 @@ mod path;
 mod pipeline;
 mod pixel_budget;
 mod pixmap;
+#[cfg(feature = "native-motion")]
+mod projective;
 /// Main image renderer and viewport management
 mod render;
 #[cfg(all(test, feature = "pages"))]

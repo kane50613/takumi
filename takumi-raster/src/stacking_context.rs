@@ -13,6 +13,8 @@ use takumi_core::{
   scene::{ChunkWindows, NodePaint, PageWindow, Scene, SceneBounds, SceneView},
 };
 
+#[cfg(feature = "native-motion")]
+use crate::projective::{ProjectiveOutput, open_projective_effect};
 use crate::{
   BAND_PIXELS, Backdrop, BorderProperties, BoxStyle, Canvas, CanvasDevice, CanvasSubcanvas,
   CanvasViewport, Error, FilterImage, LayerFilters, NodeMask, PlacedMask, Result, draw_background,
@@ -156,6 +158,8 @@ enum Output {
     origin: Point<i32>,
     in_band: bool,
   },
+  #[cfg(feature = "native-motion")]
+  Projective(Box<ProjectiveOutput>),
 }
 
 /// Paints chunks and enters their clips and effects on one canvas.
@@ -280,48 +284,43 @@ impl<'s> ScenePainter<'s, '_> {
           let owner = self.owners[effect.index()]?;
           let context = &owner.resolve(self.scene.boxes).get().context;
           let style = &context.style;
-          let bands = match properties.effect(*effect).kind {
-            EffectKind::Filter => {
-              let filters = &style.misc1_data.filter;
+          let kind = properties.effect(*effect).kind;
+          let bands = if kind == EffectKind::Filter {
+            let filters = &style.misc1_data.filter;
+            let (scale, residual) = (space * owner.transform).decompose_layer();
+            filters.iter().all(can_band)
+              && (residual.is_translation()
+                || filters.iter().all(is_color_filter)
+                || LayerFilters::reduces(filters, context.zoom(), scale, self.bands.pixels / width))
+          } else if kind == EffectKind::Group {
+            let backdrop = &style.misc1_data.backdrop_filter;
+            if !backdrop.is_empty() && backdrops.insert(effect.index()) {
               let (scale, residual) = (space * owner.transform).decompose_layer();
-              filters.iter().all(can_band)
-                && (residual.is_translation()
-                  || filters.iter().all(is_color_filter)
-                  || LayerFilters::reduces(
-                    filters,
-                    context.zoom(),
-                    scale,
-                    self.bands.pixels / width,
-                  ))
-            }
-            EffectKind::Group => {
-              let backdrop = &style.misc1_data.backdrop_filter;
-              if !backdrop.is_empty() && backdrops.insert(effect.index()) {
-                let (scale, residual) = (space * owner.transform).decompose_layer();
-                if !residual.is_translation() || !backdrop.iter().all(can_band) {
-                  return None;
-                }
-                // Every earlier sibling may itself read a backdrop.
-                let origin = SceneBounds {
-                  left: 0,
-                  top: 0,
-                  right: 1,
-                  bottom: 1,
-                };
-                for filter in backdrop.iter().filter(|f| !f.is_drop_shadow()) {
-                  let read = filter.map_bounds_at(
-                    origin,
-                    context.zoom(),
-                    scale,
-                    origin,
-                    MapDirection::Reverse,
-                  );
-                  reach.x = reach.x.saturating_sub(read.left);
-                  reach.y = reach.y.saturating_sub(read.top);
-                }
+              if !residual.is_translation() || !backdrop.iter().all(can_band) {
+                return None;
               }
-              true
+              // Every earlier sibling may itself read a backdrop.
+              let origin = SceneBounds {
+                left: 0,
+                top: 0,
+                right: 1,
+                bottom: 1,
+              };
+              for filter in backdrop.iter().filter(|f| !f.is_drop_shadow()) {
+                let read = filter.map_bounds_at(
+                  origin,
+                  context.zoom(),
+                  scale,
+                  origin,
+                  MapDirection::Reverse,
+                );
+                reach.x = reach.x.saturating_sub(read.left);
+                reach.y = reach.y.saturating_sub(read.top);
+              }
             }
+            true
+          } else {
+            return None;
           };
 
           if !bands {
@@ -620,19 +619,59 @@ impl<'s> ScenePainter<'s, '_> {
     if effect.kind == EffectKind::Filter {
       return self.open_filter_effect(id, render, transform, content, viewport);
     }
+    #[cfg(feature = "native-motion")]
+    if let EffectKind::Projective(pid) = effect.kind {
+      return open_projective_effect(
+        pid,
+        self.scene.properties,
+        (self.canvas, &mut self.space, &mut self.viewport),
+        effect.content_bounds,
+        !style.misc1_data.backdrop_filter.is_empty(),
+        OpenEffect::Hidden,
+        |layer, saved_viewport, output| {
+          OpenEffect::Group(Box::new(EffectGroup {
+            layer,
+            viewport: saved_viewport,
+            render,
+            output: Output::Projective(output),
+          }))
+        },
+      );
+    }
 
+    #[cfg(feature = "native-motion")]
+    let projective_backdrop = if !style.misc1_data.backdrop_filter.is_empty() {
+      match self.effects.last_mut() {
+        Some(OpenEffect::Group(group)) => match &mut group.output {
+          Output::Projective(output) => output.take_backdrop(),
+          _ => None,
+        },
+        _ => None,
+      }
+    } else {
+      None
+    };
     let backdrop = if style.misc1_data.backdrop_filter.is_empty() {
       None
     } else {
       let border = BorderProperties::from_context(render, layout.size, layout.border);
-      Backdrop::new(
+      #[cfg(feature = "native-motion")]
+      let backdrop_tmp = projective_backdrop.map(|(bp_placement, bp_pixmap)| {
+        canvas.begin_effect_subcanvas_with(bp_placement, bp_pixmap)
+      });
+      let res = Backdrop::new(
         canvas,
         self.viewport,
         border,
         layout.size,
         transform,
         render,
-      )?
+      );
+      #[cfg(feature = "native-motion")]
+      if let Some(tmp) = backdrop_tmp {
+        let _ = canvas.take_subcanvas(tmp);
+      }
+      res?
     };
     let masked = match NodeMask::of(render, layout, canvas)? {
       Some(NodeMask::Hidden) => return Ok(OpenEffect::Hidden),
@@ -836,6 +875,11 @@ impl<'s> ScenePainter<'s, '_> {
         )? {
           filtered.draw(canvas, to_parent);
         }
+      }
+      #[cfg(feature = "native-motion")]
+      Output::Projective(output) => {
+        self.space = output.outer();
+        canvas.finish_projective(layer, *output, render.style.misc_data.mix_blend_mode);
       }
     }
     Ok(())

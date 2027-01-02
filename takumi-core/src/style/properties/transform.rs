@@ -24,25 +24,42 @@ pub enum Transform {
   Translate(Length, Length),
   /// Scales an element by the specified factors
   Scale(f32, f32),
+  /// Scales an element along X, Y, and Z (`scale3d()` / `scaleZ()`, `native-motion` only).
+  #[cfg(feature = "native-motion")]
+  Scale3d(f32, f32, f32),
   /// Rotates an element (2D rotation) by angle in degrees
   Rotate(Angle),
   /// Skews an element by the specified angles
   Skew(Angle, Angle),
   /// Applies raw affine matrix values
   Matrix(Affine),
+  /// Applies a 3D transform operation (`native-motion` only).
+  #[cfg(feature = "native-motion")]
+  Transform3d(Box<crate::style::Transform3d>),
 }
 
 impl ComputedValue for Transform {
   fn make_computed(&mut self, sizing: &SizingContext) {
-    if let Transform::Translate(x, y) = self {
-      x.make_computed(sizing);
-      y.make_computed(sizing);
+    match self {
+      Transform::Translate(x, y) => {
+        x.make_computed(sizing);
+        y.make_computed(sizing);
+      }
+      #[cfg(feature = "native-motion")]
+      Transform::Transform3d(op) => op.make_computed(sizing),
+      #[cfg(feature = "native-motion")]
+      Transform::Scale3d(..) => {}
+      Transform::Scale(..) | Transform::Rotate(_) | Transform::Skew(..) | Transform::Matrix(_) => {}
     }
   }
 
   fn list_bytes(&self, held: &mut Holds) -> usize {
     match self {
       Self::Translate(x, y) => x.list_bytes(held) + y.list_bytes(held),
+      #[cfg(feature = "native-motion")]
+      Self::Transform3d(op) => op.list_bytes(held),
+      #[cfg(feature = "native-motion")]
+      Self::Scale3d(..) => 0,
       Self::Scale(..) | Self::Rotate(_) | Self::Skew(..) | Self::Matrix(_) => 0,
     }
   }
@@ -51,12 +68,16 @@ impl ComputedValue for Transform {
     ListInterpolationStrategy::PadToLongestWithNeutral;
 
   fn neutral_value_like(other: &Self) -> Option<Self> {
-    Some(match *other {
+    Some(match other {
       Transform::Translate(_, _) => Transform::Translate(Length::zero(), Length::zero()),
       Transform::Scale(_, _) => Transform::Scale(1.0, 1.0),
+      #[cfg(feature = "native-motion")]
+      Transform::Scale3d(_, _, _) => Transform::Scale3d(1.0, 1.0, 1.0),
       Transform::Rotate(_) => Transform::Rotate(Angle::zero()),
       Transform::Skew(_, _) => Transform::Skew(Angle::zero(), Angle::zero()),
       Transform::Matrix(_) => Transform::Matrix(Affine::IDENTITY),
+      #[cfg(feature = "native-motion")]
+      Transform::Transform3d(op) => op.neutral_value_like(),
     })
   }
 
@@ -70,6 +91,24 @@ impl ComputedValue for Transform {
       (Transform::Scale(from_x, from_y), Transform::Scale(to_x, to_y)) => Transform::Scale(
         lerp(*from_x, *to_x, at.progress),
         lerp(*from_y, *to_y, at.progress),
+      ),
+      #[cfg(feature = "native-motion")]
+      (Transform::Scale3d(fx, fy, fz), Transform::Scale3d(tx, ty, tz)) => Transform::Scale3d(
+        lerp(*fx, *tx, at.progress),
+        lerp(*fy, *ty, at.progress),
+        lerp(*fz, *tz, at.progress),
+      ),
+      #[cfg(feature = "native-motion")]
+      (Transform::Scale(fx, fy), Transform::Scale3d(tx, ty, tz)) => Transform::Scale3d(
+        lerp(*fx, *tx, at.progress),
+        lerp(*fy, *ty, at.progress),
+        lerp(1.0, *tz, at.progress),
+      ),
+      #[cfg(feature = "native-motion")]
+      (Transform::Scale3d(fx, fy, fz), Transform::Scale(tx, ty)) => Transform::Scale3d(
+        lerp(*fx, *tx, at.progress),
+        lerp(*fy, *ty, at.progress),
+        lerp(*fz, 1.0, at.progress),
       ),
       (Transform::Rotate(from_angle), Transform::Rotate(to_angle)) => {
         Transform::Rotate(at.between(from_angle, to_angle))
@@ -85,6 +124,26 @@ impl ComputedValue for Transform {
         x: lerp(from_affine.x, to_affine.x, at.progress),
         y: lerp(from_affine.y, to_affine.y, at.progress),
       }),
+      #[cfg(feature = "native-motion")]
+      (Transform::Transform3d(f), Transform::Transform3d(t)) => {
+        crate::style::Transform3d::between(f, t, at)
+      }
+      #[cfg(feature = "native-motion")]
+      (Transform::Transform3d(f), Transform::Translate(tx, ty)) => f
+        .between_with_translate(tx, ty, true, at)
+        .unwrap_or_else(|| discrete(from, to, at.progress)),
+      #[cfg(feature = "native-motion")]
+      (Transform::Translate(fx, fy), Transform::Transform3d(t)) => t
+        .between_with_translate(fx, fy, false, at)
+        .unwrap_or_else(|| discrete(from, to, at.progress)),
+      #[cfg(feature = "native-motion")]
+      (Transform::Transform3d(f), Transform::Rotate(ta)) => f
+        .between_with_rotate(*ta, true, at)
+        .unwrap_or_else(|| discrete(from, to, at.progress)),
+      #[cfg(feature = "native-motion")]
+      (Transform::Rotate(fa), Transform::Transform3d(t)) => t
+        .between_with_rotate(*fa, false, at)
+        .unwrap_or_else(|| discrete(from, to, at.progress)),
       _ => discrete(from, to, at.progress),
     }
   }
@@ -241,6 +300,16 @@ impl Affine {
     b: 0.0,
     c: 0.0,
     d: 1.0,
+    x: 0.0,
+    y: 0.0,
+  };
+
+  /// A singular zero matrix, used when a 3D Z scale of zero collapses the transform.
+  pub const ZERO: Self = Self {
+    a: 0.0,
+    b: 0.0,
+    c: 0.0,
+    d: 0.0,
     x: 0.0,
     y: 0.0,
   };
@@ -480,15 +549,24 @@ impl Affine {
     let mut instance = Affine::IDENTITY;
 
     for transform in transforms {
-      instance *= match *transform {
-        Transform::Translate(ref x_length, ref y_length) => Affine::translation(
+      instance *= match transform {
+        Transform::Translate(x_length, y_length) => Affine::translation(
           x_length.used_px(zoom, width),
           y_length.used_px(zoom, height),
         ),
-        Transform::Scale(x_scale, y_scale) => Affine::scale(x_scale, y_scale),
-        Transform::Rotate(angle) => Affine::rotation(angle),
-        Transform::Skew(x_angle, y_angle) => Affine::skew(x_angle, y_angle),
-        Transform::Matrix(affine) => affine,
+        Transform::Scale(x_scale, y_scale) => Affine::scale(*x_scale, *y_scale),
+        #[cfg(feature = "native-motion")]
+        Transform::Scale3d(x_scale, y_scale, z_scale) => {
+          if *z_scale == 0.0 {
+            return Affine::ZERO;
+          }
+          Affine::scale(*x_scale, *y_scale)
+        }
+        Transform::Rotate(angle) => Affine::rotation(*angle),
+        Transform::Skew(x_angle, y_angle) => Affine::skew(*x_angle, *y_angle),
+        Transform::Matrix(affine) => *affine,
+        #[cfg(feature = "native-motion")]
+        Transform::Transform3d(_) => Affine::IDENTITY,
       };
     }
 
@@ -653,6 +731,8 @@ impl ToCss for Transform {
     match self {
       Self::Translate(x, y) => write_pair(dest, "translate", x, y),
       Self::Scale(x, y) => write!(dest, "scale({x}, {y})"),
+      #[cfg(feature = "native-motion")]
+      Self::Scale3d(x, y, z) => write!(dest, "scale3d({x}, {y}, {z})"),
       Self::Rotate(a) => {
         dest.write_str("rotate(")?;
         a.to_css(dest)?;
@@ -660,6 +740,8 @@ impl ToCss for Transform {
       }
       Self::Skew(x, y) => write_pair(dest, "skew", x, y),
       Self::Matrix(affine) => affine.to_css(dest),
+      #[cfg(feature = "native-motion")]
+      Self::Transform3d(op) => op.write_css(dest),
     }
   }
 }
@@ -673,6 +755,7 @@ impl ToCss for Affine {
 
 impl_computed_fields!(to_css Transforms);
 
+#[cfg(not(feature = "native-motion"))]
 fn parse_zero_z<'i>(input: &mut ValueParser<'_, 'i>) -> ParseResult<'i, ()> {
   if !Length::parse_fixed(input)?.is_zero() {
     return Err(CssParseError::unexpected_token());
@@ -681,6 +764,7 @@ fn parse_zero_z<'i>(input: &mut ValueParser<'_, 'i>) -> ParseResult<'i, ()> {
   Ok(())
 }
 
+#[cfg(not(feature = "native-motion"))]
 fn parse_2d_matrix3d<'i>(input: &mut ValueParser<'_, 'i>) -> ParseResult<'i, Affine> {
   let mut m = [0.0; 16];
 
@@ -760,22 +844,36 @@ impl Transform {
         if parser.mode != ParseMode::Css {
           return Err(unexpected_token!(&Token::Function(function)));
         }
-        |input| {
-          parse_zero_z(input)?;
-          Ok(Self::Translate(Length::zero(), Length::zero()))
+        #[cfg(feature = "native-motion")]
+        {
+          return crate::style::parse_3d_transform_function(&function, parser);
+        }
+        #[cfg(not(feature = "native-motion"))]
+        {
+          |input| {
+            parse_zero_z(input)?;
+            Ok(Self::Translate(Length::zero(), Length::zero()))
+          }
         }
       },
       "translate3d" => {
         if parser.mode != ParseMode::Css {
           return Err(unexpected_token!(&Token::Function(function)));
         }
-        |input| {
-          let x = input.mode.length(input)?;
-          input.expect_comma()?;
-          let y = input.mode.length(input)?;
-          input.expect_comma()?;
-          parse_zero_z(input)?;
-          Ok(Self::Translate(x, y))
+        #[cfg(feature = "native-motion")]
+        {
+          return crate::style::parse_3d_transform_function(&function, parser);
+        }
+        #[cfg(not(feature = "native-motion"))]
+        {
+          |input| {
+            let x = input.mode.length(input)?;
+            input.expect_comma()?;
+            let y = input.mode.length(input)?;
+            input.expect_comma()?;
+            parse_zero_z(input)?;
+            Ok(Self::Translate(x, y))
+          }
         }
       },
       "scale" => |input| {
@@ -805,10 +903,17 @@ impl Transform {
           let y = PercentageNumber::from_css(input)?.0;
           input.expect_comma()?;
           let z = PercentageNumber::from_css(input)?.0;
-          if z == 0.0 {
-            return Ok(Self::Scale(0.0, 0.0));
+          #[cfg(feature = "native-motion")]
+          {
+            Ok(Self::Scale3d(x, y, z))
           }
-          Ok(Self::Scale(x, y))
+          #[cfg(not(feature = "native-motion"))]
+          {
+            if z == 0.0 {
+              return Ok(Self::Scale(0.0, 0.0));
+            }
+            Ok(Self::Scale(x, y))
+          }
         }
       },
       "skew" => |input| {
@@ -859,9 +964,25 @@ impl Transform {
         if parser.mode != ParseMode::Css {
           return Err(unexpected_token!(&Token::Function(function)));
         }
-        |input| parse_2d_matrix3d(input).map(Self::Matrix)
+        #[cfg(feature = "native-motion")]
+        {
+          return crate::style::parse_3d_transform_function(&function, parser);
+        }
+        #[cfg(not(feature = "native-motion"))]
+        {
+          |input| parse_2d_matrix3d(input).map(Self::Matrix)
+        }
       },
-      _ => return Err(unexpected_token!(&Token::Function(function))),
+      _ => {
+        #[cfg(feature = "native-motion")]
+        {
+          return crate::style::parse_3d_transform_function(&function, parser);
+        }
+        #[cfg(not(feature = "native-motion"))]
+        {
+          return Err(unexpected_token!(&Token::Function(function)));
+        }
+      },
     };
 
     parser.nested(parse)
@@ -1241,18 +1362,40 @@ mod tests {
       Transform::from_css_str("translateZ(0)"),
       Ok(Transform::Translate(Length::zero(), Length::zero()))
     );
-    assert_eq!(
-      Transform::from_css_str("scale3d(2, 0.5, 1)"),
-      Ok(Transform::Scale(2.0, 0.5))
-    );
-    assert_eq!(
-      Transform::from_css_str("scale3d(1.5, 1.5, 1.5)"),
-      Ok(Transform::Scale(1.5, 1.5))
-    );
-    assert_eq!(
-      Transform::from_css_str("scale3d(1, 1, 0)"),
-      Ok(Transform::Scale(0.0, 0.0))
-    );
+    #[cfg(feature = "native-motion")]
+    {
+      assert_eq!(
+        Transform::from_css_str("scale3d(2, 0.5, 1)"),
+        Ok(Transform::Scale3d(2.0, 0.5, 1.0))
+      );
+      assert_eq!(
+        Transform::from_css_str("scale3d(1.5, 1.5, 1.5)"),
+        Ok(Transform::Scale3d(1.5, 1.5, 1.5))
+      );
+      assert_eq!(
+        Transform::from_css_str("scale3d(1, 1, 0)"),
+        Ok(Transform::Scale3d(1.0, 1.0, 0.0))
+      );
+      assert_eq!(
+        Transform::from_css_str("scaleZ(0.5)"),
+        Ok(Transform::Scale3d(1.0, 1.0, 0.5))
+      );
+    }
+    #[cfg(not(feature = "native-motion"))]
+    {
+      assert_eq!(
+        Transform::from_css_str("scale3d(2, 0.5, 1)"),
+        Ok(Transform::Scale(2.0, 0.5))
+      );
+      assert_eq!(
+        Transform::from_css_str("scale3d(1.5, 1.5, 1.5)"),
+        Ok(Transform::Scale(1.5, 1.5))
+      );
+      assert_eq!(
+        Transform::from_css_str("scale3d(1, 1, 0)"),
+        Ok(Transform::Scale(0.0, 0.0))
+      );
+    }
     assert_eq!(
       Transform::from_css_str("matrix3d(1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 0, 0, 12, -34, 0, 1)"),
       Ok(Transform::Matrix(Affine {
@@ -1299,12 +1442,14 @@ mod tests {
       }))
     );
 
-    // Non-zero Z, percentages in Z, perspective, and out-of-plane 3D stay rejected.
-    for invalid in [
+    // Percentages in Z are always rejected.
+    for invalid in ["translate3d(0, 0, 0%)", "translateZ(0%)"] {
+      assert!(Transform::from_css_str(invalid).is_err(), "{invalid}");
+    }
+    // Non-zero Z, perspective, and out-of-plane 3D are rejected without native-motion and accepted with it.
+    for td in [
       "translate3d(0, 0, 1px)",
-      "translate3d(0, 0, 0%)",
       "translateZ(10px)",
-      "translateZ(0%)",
       "perspective(500px)",
       "rotateX(30deg)",
       "rotateY(30deg)",
@@ -1312,7 +1457,10 @@ mod tests {
       "matrix3d(1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 5, 1)",
       "matrix3d(1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 2)",
     ] {
-      assert!(Transform::from_css_str(invalid).is_err(), "{invalid}");
+      #[cfg(not(feature = "native-motion"))]
+      assert!(Transform::from_css_str(td).is_err(), "{td}");
+      #[cfg(feature = "native-motion")]
+      assert!(Transform::from_css_str(td).is_ok(), "{td}");
     }
   }
 

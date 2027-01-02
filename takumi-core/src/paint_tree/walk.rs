@@ -766,12 +766,17 @@ impl PropertySink for Walker<'_> {
   }
 
   fn begin_effect(&mut self, id: EffectId, effect: &EffectNode) {
-    if effect.kind == EffectKind::Filter
-      && effect.parent.is_some_and(|parent| {
-        let parent = self.scene.properties.effect(parent);
+    #[cfg(feature = "native-motion")]
+    let is_projective = matches!(effect.kind, EffectKind::Projective(_));
+    #[cfg(not(feature = "native-motion"))]
+    let is_projective = false;
+    if is_projective
+      || (effect.kind == EffectKind::Filter
+        && effect.parent.is_some_and(|parent| {
+          let parent = self.scene.properties.effect(parent);
 
-        parent.kind == EffectKind::Group && parent.owner == effect.owner
-      })
+          parent.kind == EffectKind::Group && parent.owner == effect.owner
+        }))
     {
       self.open.push(None);
       return;
