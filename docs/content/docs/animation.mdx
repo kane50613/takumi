@@ -4,7 +4,7 @@ searchTitle: CSS animation to GIF, WebP, APNG, or video
 description: Render CSS keyframes as an animated image, a single frame, a contact sheet, or video.
 ---
 
-Write CSS `@keyframes` in a `<style>` tag, then render with the [CLI](/docs/cli/images) or call `renderAnimation()` in JavaScript. CSS `transition` declarations are ignored without warnings. To animate between two styles, put them in `from` and `to` keyframes.
+Write CSS `@keyframes` in a `<style>` tag, then render with the [CLI](/docs/cli/images#animations-and-video) or `renderAnimation()` in JavaScript. CSS `transition` has no effect.
 
 Install with `npm i takumi-js react`, then run this file with `bun animation.tsx`.
 
@@ -36,23 +36,13 @@ await Bun.write("animation.webp", webp);
 | One frame                   | `takumi promo.html -o cover.png --at 1.5s` | `render()` with `timeMs`                     |
 | Contact sheet               | `takumi promo.html -o sheet.png --sheet`   |                                              |
 
-## From the command line
+## Length and still frames
 
-`takumi` encodes animated `.gif` and `.apng` directly, writes animated `.webp` when `--fps`, `--duration`, `--from`, or `--to` is passed, and pipes raw frames to `ffmpeg` on `PATH` for `.mp4`, `.webm`, and `.mov`.
+Without `--duration`, the CLI runs until the longest finite animation ends, or for one cycle when every animation is infinite.
 
-```sh
-takumi promo.html -o promo.mp4
-takumi promo.html -o loop.gif
-takumi promo.html -o loop.webp --fps 30
-takumi promo.html -o cover.png --at 1.5s
-takumi promo.html -o sheet.png --sheet
-```
+CLI stills and PDFs show finite animations at their end, so a page that fades in is fully visible. Pass `--at` for another moment. `render()` in JavaScript starts at `timeMs: 0`.
 
-Without `--duration`, `takumi` measures the document's CSS animations and stops when the longest finite animation finishes, or after one full cycle of an infinite animation. Use `--fps`, `--duration`, `--from`, and `--to` to override the frame rate or slice the timeline.
-
-Still images (including `.webp` without timeline flags) and PDFs rendered by the CLI default to the end of finite animations so pages with fade-in animations appear settled. Zero-delay infinite animations align to the start of their cycle when the least common multiple of their periods stays within 32-bit float millisecond precision (about 4.6 hours); delayed infinite animations are not aligned, and overflowing cycles fall back to the latest finite end. Pass `--at` to sample any exact moment instead. In the JavaScript library, `render()` keeps `timeMs: 0`.
-
-To supply your own `ffmpeg` flags, stream APNG to standard output and pipe it directly into `ffmpeg`.
+For your own ffmpeg flags, pipe the frames:
 
 ```sh
 takumi promo.html -o - --format apng | ffmpeg -i - -pix_fmt yuv420p out.mp4
@@ -60,7 +50,7 @@ takumi promo.html -o - --format apng | ffmpeg -i - -pix_fmt yuv420p out.mp4
 
 ## Multi-scene films in one HTML file [#multi-scene-films]
 
-Split one HTML document into timed scenes with `data-start` and `data-duration` attributes. Styles, `@font-face` rules, CSS variables, and shared layers such as a background or corner logo stay in the same file without repeating them across documents.
+Give elements a `data-start` and `data-duration` to turn one HTML file into a film. The scenes share their styles, fonts, and any layer that stays on screen.
 
 ```html title="climb.html"
 <section id="plain" data-duration="3.4">
@@ -80,15 +70,19 @@ Split one HTML document into timed scenes with `data-start` and `data-duration` 
 <p class="place" data-start="7.9" data-duration="3.5">Alishan</p>
 ```
 
-- `data-duration` sets a scene's length in seconds (`"3"`, `"0.5"`, `"3s"`, or `"500ms"`). When you leave it out, the element lasts as long as its own CSS animations (finite animations govern, falling back to one cycle of the longest infinite loop) or the latest end of its timed children. A static element with only `data-start` stays visible until its timed parent or the film ends.
-- `data-start` accepts a time in seconds, another timed element's `id` (`"plain"` starts when `plain` ends), or an `id` with an offset (`"plain - 0.6"`, `"plain + 1"`). When you leave it out, the element starts after the last preceding timed sibling under the same parent that has an end of its own, skipping static siblings, or at `0` if there is none.
-- A timed element exists in layout only during its half-open window `[start, end)`. Sequential scenes need no `position: absolute`. Overlapping scenes (`data-start="plain - 0.6"`) share the stage during the overlap, so place overlapping scenes in the same frame with `position: absolute; inset: 0` or `display: grid` with `grid-area: 1 / 1`.
-- Inside a timed element, CSS animations, animated images, inline SVGs, and nested timed children count from `0` at that element's start. Nested timed children are clipped to their parent's window.
-- Elements without `data-start` or `data-duration` (such as `.train` above) stay active for the whole film or their enclosing timed parent. Timed elements work in the CLI (`takumi climb.html -o climb.mp4`, `--sheet`, `--at`, `.gif`, `.apng`, `.webp`), in Node (`@takumi-rs/core`), and in Rust. They are not included in the WebAssembly build (`@takumi-rs/wasm`) yet.
+| Attribute       | Value                                                                       | Left out                                                                                     |
+| :-------------- | :-------------------------------------------------------------------------- | :------------------------------------------------------------------------------------------- |
+| `data-start`    | A time, the `id` of the element to follow, or both, such as `"plain - 0.6"` | Follows the last timed sibling before it that has an end of its own, or `0`                  |
+| `data-duration` | `"3"`, `"3s"`, or `"500ms"`                                                 | Lasts as long as its animations or timed children, or else until its parent or the film ends |
+
+- Outside its time, an element takes no space in the layout. Scenes that overlap need the same place, such as `position: absolute; inset: 0`.
+- Times and animations inside a timed element count from its start, and end with it at the latest.
+- Elements with neither attribute, such as `.train`, stay for the whole film.
+- The WebAssembly build doesn't support these attributes yet.
 
 ## An animated image with `renderAnimation()`
 
-`scenes` play one after another. Each starts its timeline at 0, with no tween between them. CSS from a `<style>` tag applies to every scene, so give keyframes different names.
+`scenes` play one after another, each from 0. A `<style>` tag applies to every scene, so give keyframes different names.
 
 | `format`         | Max `fps` | Notes                             |
 | :--------------- | :-------- | :-------------------------------- |
@@ -110,13 +104,11 @@ const frame = await render(<div tw="w-10 h-10 bg-red-500 animate-spin" />, {
 });
 ```
 
-A paused animation stays at its start, whatever `timeMs` is. To hold a later frame, add a negative `animation-delay` such as `-250ms`.
+A paused animation stays at its start at any `timeMs`. To hold a later frame, add a negative `animation-delay` such as `-250ms`.
 
 ## Video with ffmpeg
 
-Install ffmpeg and run `bun video.tsx` to write `out.mp4`. The script pipes 120 raw RGBA frames to ffmpeg at 30 frames per second. Keep the size and frame rate in the ffmpeg arguments in sync with the frames you render.
-
-See the [full example](https://github.com/kane50613/takumi/tree/master/example/ffmpeg-keyframe-animation/).
+This script pipes 120 raw frames to ffmpeg ([full example](https://github.com/kane50613/takumi/tree/master/example/ffmpeg-keyframe-animation/)). The size and frame rate in the arguments must match the frames.
 
 ```tsx twoslash title="video.tsx"
 import { render } from "takumi-js";
@@ -149,25 +141,10 @@ if ((await ffmpeg.exited) !== 0) {
 
 ## Tailwind utilities [#with-tailwind-utilities]
 
-| Class            | Effect              |
-| :--------------- | :------------------ |
-| `animate-none`   | No animation        |
-| `animate-spin`   | Rotates             |
-| `animate-ping`   | Scales up and fades |
-| `animate-pulse`  | Fades in and out    |
-| `animate-bounce` | Bounces up and down |
-
+- `animate-spin`, `animate-ping`, `animate-pulse`, `animate-bounce`, and `animate-none` work as in Tailwind.
 - In `animate-[...]`, each `_` becomes a space.
 - A custom name such as `animate-wiggle` reads `--animate-wiggle`. Declare it and its `@keyframes` as [design tokens](/docs/tailwind#design-tokens).
 - `animate-(--my-animation)` is not supported.
-
-## Timing functions
-
-`animation-timing-function` takes the keywords, `steps()`, `cubic-bezier()`, and `linear()`.
-
-```css
-animation-timing-function: linear(0, 1 30%, 0.8 45%, 1 60%, 0.95 75%, 1);
-```
 
 ## Keyframes from data [#as-an-object]
 
