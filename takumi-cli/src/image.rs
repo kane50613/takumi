@@ -1,4 +1,4 @@
-//! Image rendering: PNG, JPEG, WebP, or SVG of the document.
+//! Image and animated image rendering: PNG, JPEG, WebP, SVG, GIF, and APNG.
 
 use std::error::Error;
 
@@ -14,6 +14,10 @@ use takumi::{
 use takumi_core::{paint_tree::paint_tree, resources::image::MAX_RASTER_PIXELS};
 
 use crate::{
+  animation::{
+    AnimationOptions, AnimationOutput, BuiltinAnimationFormat, render_animation_output,
+    timeline::settled_time_ms,
+  },
   input::svg_attr,
   product::{Files, Loaded, Media, Rendered},
   selector::ElementSelector,
@@ -22,6 +26,7 @@ use crate::{
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub(crate) enum Format {
   Image(ImageFormat),
+  Animated(AnimationOutput),
   Pdf,
 }
 
@@ -34,9 +39,15 @@ impl Format {
       "jpeg" | "jpg" => Ok(Self::Image(ImageFormat::Jpeg)),
       "webp" => Ok(Self::Image(ImageFormat::Webp)),
       "svg" => Ok(Self::Image(ImageFormat::Svg)),
+      "gif" => Ok(Self::Animated(AnimationOutput::Builtin(
+        BuiltinAnimationFormat::Gif,
+      ))),
+      "apng" => Ok(Self::Animated(AnimationOutput::Builtin(
+        BuiltinAnimationFormat::Apng,
+      ))),
       "pdf" => Ok(Self::Pdf),
       _ => Err(format!(
-        "`{value}` is not a format takumi writes. Use png, jpg, webp, svg, or pdf."
+        "`{value}` is not a format takumi writes. Use png, jpg, webp, svg, gif, apng, or pdf."
       )),
     }
   }
@@ -114,6 +125,7 @@ pub(crate) fn render_image(
   viewport_args: &ViewportArgs,
   quality: Option<u8>,
   selector: Option<ElementSelector>,
+  at_ms: Option<u64>,
   format: ImageFormat,
   deny_warnings: bool,
 ) -> Result<(), Box<dyn Error>> {
@@ -129,7 +141,29 @@ pub(crate) fn render_image(
       let Media::Screen(viewport) = media else {
         unreachable!()
       };
-      draw_image(loaded, *viewport, quality, selector.as_ref(), format)
+      draw_image(loaded, *viewport, quality, selector.as_ref(), at_ms, format)
+    },
+  )
+}
+
+pub(crate) fn render_animation(
+  files: Files,
+  viewport_args: &ViewportArgs,
+  options: AnimationOptions,
+  format: AnimationOutput,
+  deny_warnings: bool,
+) -> Result<(), Box<dyn Error>> {
+  files.run_streaming(
+    |input| {
+      let width = viewport_args.width.or(input.svg_width).unwrap_or(1200);
+      Media::Screen(viewport_args.viewport_with_width(width))
+    },
+    deny_warnings,
+    |loaded, media, output| {
+      let Media::Screen(viewport) = media else {
+        unreachable!()
+      };
+      render_animation_output(loaded, *viewport, format, options, output, deny_warnings)
     },
   )
 }
@@ -144,14 +178,18 @@ fn draw_image(
   viewport: Viewport,
   quality: Option<u8>,
   selector: Option<&ElementSelector>,
+  at_ms: Option<u64>,
   format: ImageFormat,
 ) -> Result<Rendered, Box<dyn Error>> {
   let fonts = &fonts;
-  let uncovered = crate::logger::report(
-    document.render_options(viewport, fonts, images.clone()),
-    uncovered_characters,
-  )
-  .unwrap_or_default();
+  let time_ms = match at_ms {
+    Some(ms) => ms,
+    None => settled_time_ms(&document, viewport, fonts, &images),
+  };
+  let mut uncovered_options = document.render_options(viewport, fonts, images.clone());
+  uncovered_options.time_ms = time_ms;
+  let uncovered =
+    crate::logger::report(uncovered_options, uncovered_characters).unwrap_or_default();
 
   if !uncovered.is_empty() {
     let named = uncovered
@@ -166,8 +204,9 @@ fn draw_image(
   }
   let format = match (format, quality.map(Quality::new)) {
     (ImageFormat::Svg, _) => {
-      let svg =
-        crate::logger::report(document.render_options(viewport, fonts, images), render_svg)?;
+      let mut options = document.render_options(viewport, fonts, images);
+      options.time_ms = time_ms;
+      let svg = crate::logger::report(options, render_svg)?;
       let detail = svg_dimensions(&svg);
 
       return Ok(Rendered {
@@ -184,31 +223,31 @@ fn draw_image(
   };
   let region = selector
     .map(|selector| -> Result<_, Box<dyn Error>> {
-      let tree = crate::logger::report(
-        document.render_options(viewport, fonts, images.clone()),
-        paint_tree,
-      )?;
+      let mut options = document.render_options(viewport, fonts, images.clone());
+      options.time_ms = time_ms;
+      let tree = crate::logger::report(options, paint_tree)?;
 
       Ok((selector, tree.document))
     })
     .transpose()?;
-  let bitmap = crate::logger::report(document.render_options(viewport, fonts, images), render)
-    .map_err(|error| -> Box<dyn Error> {
-      match error {
-        RenderError::InvalidViewport if viewport.size.height.is_none() => {
-          let device_width = viewport.size.width.unwrap_or(1).max(1);
-          let dpr = viewport.device_pixel_ratio;
-          let width = (device_width as f32 / dpr).round();
-          let max_height = ((MAX_RASTER_PIXELS / u64::from(device_width)) as f32 / dpr).floor();
+  let mut render_options = document.render_options(viewport, fonts, images);
+  render_options.time_ms = time_ms;
+  let bitmap = crate::logger::report(render_options, render).map_err(|error| -> Box<dyn Error> {
+    match error {
+      RenderError::InvalidViewport if viewport.size.height.is_none() => {
+        let device_width = viewport.size.width.unwrap_or(1).max(1);
+        let dpr = viewport.device_pixel_ratio;
+        let width = (device_width as f32 / dpr).round();
+        let max_height = ((MAX_RASTER_PIXELS / u64::from(device_width)) as f32 / dpr).floor();
 
-          format!(
-            "the image would be 0px tall or over 64 megapixels at the content's height, which at {width}px wide and `--dpr {dpr}` allows at most {max_height}px. Pass `--height`."
-          )
-          .into()
-        }
-        error => error.into(),
+        format!(
+          "the image would be 0px tall or over 64 megapixels at the content's height, which at {width}px wide and `--dpr {dpr}` allows at most {max_height}px. Pass `--height`."
+        )
+        .into()
       }
-    })?;
+      error => error.into(),
+    }
+  })?;
   let bitmap = match region {
     Some((selector, tree)) => selector.crop(&tree, &bitmap)?,
     None => bitmap,

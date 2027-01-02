@@ -244,8 +244,9 @@ impl<'a, 'g> Timeline<'a, 'g> {
       .partition_point(|&end| end <= time_ms)
       .min(self.ends.len() - 1);
     let start = scene.checked_sub(1).map_or(0, |before| self.ends[before]);
+    let base = self.scenes[scene].options.time_ms;
 
-    Some((scene, time_ms - start))
+    Some((scene, base.saturating_add(time_ms - start)))
   }
 }
 
@@ -1191,5 +1192,26 @@ mod tests {
 
     assert_eq!(top_left, &[255, 0, 0, 255]);
     assert_eq!(bottom_right, &[11, 16, 32, 255]);
+  }
+
+  #[test]
+  fn timeline_offsets_scene_frames_by_options_time_ms() {
+    let fonts = Fonts::default();
+    let mut options = RenderOptions::builder()
+      .viewport(Viewport::new((4, 4)))
+      .fonts(&fonts)
+      .node(Node::container([]))
+      .build();
+    options.time_ms = 500;
+    let scenes = [SequentialScene::builder()
+      .options(options)
+      .duration_ms(1000)
+      .build()];
+    let timeline = Timeline::new(&scenes, 10).unwrap();
+
+    assert_eq!(timeline.at(0), Some((0, 500)));
+    assert_eq!(timeline.at(300), Some((0, 800)));
+    assert_eq!(timeline.span(0).unwrap().local_time_ms, 500);
+    assert_eq!(timeline.span(3).unwrap().local_time_ms, 800);
   }
 }

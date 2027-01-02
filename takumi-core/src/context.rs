@@ -19,8 +19,8 @@ use crate::{
   layout::inline::{GraphemeImages, InlineLayoutCache, RunMetrics, TextFace},
   resources::{cache::Cache, font::FontsSnapshot, image::ImageSource},
   style::{
-    AbsoluteColor, AppliedTextDecorations, ComputedStyle, MotionPaths, SizingContext, Style,
-    StyleSheet,
+    AbsoluteColor, AnimationSpan, AppliedTextDecorations, ComputedStyle, MotionPaths,
+    SizingContext, Style, StyleSheet, resolved_animation_spans,
   },
 };
 
@@ -154,6 +154,12 @@ impl ResolvedStyle {
   /// SVG those of its attributes. Layout and paint read computed lengths and [`Self::zoom`].
   pub(crate) fn cascade_sizing(&self) -> &SizingContext {
     &self.sizing
+  }
+
+  /// Timeline spans of the CSS animations on this style whose `@keyframes` rules resolve against
+  /// the document stylesheet (and theme keyframes) for this box's viewport.
+  pub fn animation_spans(&self) -> impl Iterator<Item = AnimationSpan> + '_ {
+    resolved_animation_spans(&self.style, &self.resources.stylesheet, &self.sizing)
   }
 
   /// Device pixels per CSS px, Blink's `EffectiveZoom`.
