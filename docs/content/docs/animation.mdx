@@ -29,12 +29,12 @@ const webp = await renderAnimation({
 await Bun.write("animation.webp", webp);
 ```
 
-| Output                      | CLI                                            | JavaScript                                   |
-| :-------------------------- | :--------------------------------------------- | :------------------------------------------- |
-| Animated GIF, APNG, or WebP | `takumi promo.html -o loop.gif`                | `renderAnimation()`                          |
-| Video through ffmpeg        | `takumi promo.html -o promo.mp4`               | `render()` with `timeMs` and `format: "raw"` |
-| One frame                   | `takumi promo.html -o cover.png --at 1.5s`     | `render()` with `timeMs`                     |
-| Contact sheet               | `takumi promo.html -o sheet.png --sheet`       |                                              |
+| Output                      | CLI                                        | JavaScript                                   |
+| :-------------------------- | :----------------------------------------- | :------------------------------------------- |
+| Animated GIF, APNG, or WebP | `takumi promo.html -o loop.gif`            | `renderAnimation()`                          |
+| Video through ffmpeg        | `takumi promo.html -o promo.mp4`           | `render()` with `timeMs` and `format: "raw"` |
+| One frame                   | `takumi promo.html -o cover.png --at 1.5s` | `render()` with `timeMs`                     |
+| Contact sheet               | `takumi promo.html -o sheet.png --sheet`   |                                              |
 
 ## From the command line
 
