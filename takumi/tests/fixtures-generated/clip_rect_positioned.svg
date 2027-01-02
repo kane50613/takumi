@@ -26,6 +26,12 @@
   <g clip-path="url(#cp1)">
     <rect x="24" y="24" width="140" height="80" fill="#2563eb"/>
   </g>
+  <clipPath id="cp2">
+    <path d="M222 92h94v44h-94v-44Z"/>
+  </clipPath>
+  <g clip-path="url(#cp2)">
+    <rect x="206" y="92" width="150" height="70" fill="#f59e0b"/>
+  </g>
   <defs>
     <path id="g0" d="M1.47 0v-11.36h1.37v5.52l-.7-.55h7.13l-.71.55v-5.52h1.38v11.36h-1.38v-5.58l.71.53h-7.13l.7-.53v5.58Z"/>
     <path id="g1" d="M1.28 0v-8.48h1.35l-.01 8.48Zm-.03-9.81v-1.56l1.41-.01v1.57Z"/>

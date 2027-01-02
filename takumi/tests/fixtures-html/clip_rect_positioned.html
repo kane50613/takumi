@@ -41,6 +41,20 @@
         background: #10b981;
         clip: rect(0, 0, 0, 0);
       }
+      .auto-edges {
+        position: absolute;
+        left: 206px;
+        top: 92px;
+        width: 110px;
+        height: 44px;
+        clip: rect(auto, auto, auto, 16px);
+      }
+      .auto-edges-fill {
+        display: block;
+        width: 150px;
+        height: 70px;
+        background: #f59e0b;
+      }
     </style>
   </head>
   <body style="width: 360px; height: 160px; margin: 0; background: white">
@@ -48,6 +62,9 @@
       <div class="sr-only">Hidden label</div>
       <div class="cropped"></div>
       <div class="in-flow"></div>
+      <div class="auto-edges">
+        <div class="auto-edges-fill"></div>
+      </div>
     </div>
   </body>
 </html>

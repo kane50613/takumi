@@ -146,10 +146,10 @@ impl NodeProperties {
     {
       let zoom = context.zoom();
       let [top, right, bottom, left] = [
-        (-UNBOUNDED, &sides[0]),
-        (layout.size.width + UNBOUNDED, &sides[1]),
-        (layout.size.height + UNBOUNDED, &sides[2]),
-        (-UNBOUNDED, &sides[3]),
+        (0.0, &sides[0]),
+        (layout.size.width, &sides[1]),
+        (layout.size.height, &sides[2]),
+        (0.0, &sides[3]),
       ]
       .map(|(fallback, side)| {
         if *side == Length::Auto {
@@ -162,7 +162,7 @@ impl NodeProperties {
       Some(trees.add_clip(ClipNode {
         parent: state.clip,
         transform: transform * Affine::translation(left, top),
-        kind: ClipKind::Shape(Arc::new(FillShape::Rect(Size {
+        kind: ClipKind::ClipPath(Arc::new(FillShape::Rect(Size {
           width: (right - left).max(0.0),
           height: (bottom - top).max(0.0),
         }))),
@@ -711,7 +711,8 @@ mod tests {
       * { display: block; width: 40px; height: 40px; }
       #in-flow { clip: rect(0, 0, 0, 0); }
       #abs-hidden { position: absolute; clip: rect(0 0 0 0); }
-      #abs-partial { position: fixed; top: 0; left: 0; clip: rect(4px, auto, 20px, 2px); }
+      #abs-partial { position: absolute; top: 0; left: 0; clip: rect(4px, auto, 20px, 2px); }
+      #fixed-child { position: fixed; top: 0; left: 0; }
     "#;
     let fonts = Fonts::default();
     let context = BoxStyle::root(
@@ -731,7 +732,7 @@ mod tests {
           [
             div("in-flow", []),
             div("abs-hidden", []),
-            div("abs-partial", []),
+            div("abs-partial", [div("fixed-child", [])]),
           ],
         ),
       ),
@@ -744,7 +745,7 @@ mod tests {
     let hidden_clip = properties(&scene, &[1]).border_box.clip.expect("clipped");
     assert_eq!(properties(&scene, &[1]).contents.clip, Some(hidden_clip));
     match &scene.properties.clip(hidden_clip).kind {
-      super::ClipKind::Shape(shape) => match shape.as_ref() {
+      super::ClipKind::ClipPath(shape) => match shape.as_ref() {
         crate::painter::FillShape::Rect(size) => {
           assert_eq!(size.width, 0.0);
           assert_eq!(size.height, 0.0);
@@ -758,14 +759,18 @@ mod tests {
     assert_eq!(scene.properties.clip(partial_clip).transform.x, 2.0);
     assert_eq!(scene.properties.clip(partial_clip).transform.y, 4.0);
     match &scene.properties.clip(partial_clip).kind {
-      super::ClipKind::Shape(shape) => match shape.as_ref() {
+      super::ClipKind::ClipPath(shape) => match shape.as_ref() {
         crate::painter::FillShape::Rect(size) => {
-          assert!(size.width > 1000.0);
+          assert_eq!(size.width, 38.0);
           assert_eq!(size.height, 16.0);
         }
         other => panic!("{other:?}"),
       },
       other => panic!("{other:?}"),
     }
+    assert_eq!(
+      properties(&scene, &[2, 0]).border_box.clip,
+      Some(partial_clip)
+    );
   }
 }
