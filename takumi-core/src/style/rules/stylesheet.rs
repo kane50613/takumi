@@ -26,7 +26,7 @@ use crate::{
   resources::cache::{ARC_COUNTS, Allocation, HeapSize},
   style::{
     BreakpointOverrides, ContainerQuery, FromCssStr, IgnoredDeclaration, KeyframesRule,
-    KeyframesRules, Length, LonghandId, Registrations, Stamped, StyleDeclaration,
+    KeyframesRules, Length, LonghandId, RegistrationSet, Registrations, Stamped, StyleDeclaration,
     StyleDeclarationBlock,
     rules::{
       MAX_RULE_DEPTH,
@@ -345,7 +345,7 @@ impl StyleSheet {
 
   /// The `@property` rules in force at `viewport`, a later rule for a name replacing an earlier one.
   pub(crate) fn active_registrations(&self, viewport: Viewport) -> Registrations {
-    Arc::new(Stamped::new(
+    Arc::new(Stamped::new(RegistrationSet::from_rules(
       self
         .property_rules
         .iter()
@@ -357,7 +357,7 @@ impl StyleSheet {
         })
         .map(|rule| (rule.name.clone(), rule.clone()))
         .collect(),
-    ))
+    )))
   }
 
   /// The `@property` registrations declared by this stylesheet.
