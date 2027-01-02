@@ -53,7 +53,7 @@ features = ["from-html", "svg-backend", "unstable", "pages"]
 path = "../takumi-core"
 version = "0.45.0"
 default-features = false
-features = ["paint-tree"]
+features = ["css-catalog", "paint-tree"]
 
 [dependencies.takumi-pdf]
 path = "../takumi-pdf"

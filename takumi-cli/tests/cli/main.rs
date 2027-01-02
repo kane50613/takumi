@@ -1,6 +1,7 @@
 mod animation;
 mod common;
 mod completions;
+mod css;
 mod css_and_fonts;
 mod document;
 mod golden;

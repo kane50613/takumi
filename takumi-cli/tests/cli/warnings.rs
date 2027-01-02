@@ -30,8 +30,8 @@ fn an_unsupported_property_warns_once_with_its_place() {
   assert_eq!(
     warning_lines(&messages),
     [
-      "warning: ignored the property `widht` at line 1, column 7 of its style sheet or `style` attribute, since takumi does not support it. Check its spelling.",
-      "warning: ignored the property `colr` at line 2, column 12 of its style sheet or `style` attribute, since takumi does not support it. Check its spelling.",
+      "warning: ignored the property `widht` at line 1, column 7 of its style sheet or `style` attribute, since takumi does not support it. Check its spelling. Run `takumi css widht` to check supported properties.",
+      "warning: ignored the property `colr` at line 2, column 12 of its style sheet or `style` attribute, since takumi does not support it. Check its spelling. Run `takumi css colr` to check supported properties.",
     ]
   );
 }
