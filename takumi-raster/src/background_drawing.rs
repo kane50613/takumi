@@ -530,6 +530,22 @@ fn resolve_svg(
   }
 }
 
+/// Whether `pixels` shows at most the corners of four tiles. A long, flat tile can be larger than
+/// the area and still repeat many times in it, where one raster of the tile serves every repeat.
+#[cfg(feature = "svg")]
+fn is_cut_by_area(tiling: &ImageTiling, pixels: Placement) -> bool {
+  let left = tiling.dest.left + pixels.left as f32;
+  let top = tiling.dest.top + pixels.top as f32;
+  let (xs, ys) = tiling.origins_within(Rect {
+    left,
+    top,
+    right: left + pixels.width as f32,
+    bottom: top + pixels.height as f32,
+  });
+
+  xs.len() <= 2 && ys.len() <= 2
+}
+
 /// Rasterizes only the visible part of a large SVG tile across its copies covering `pixels`.
 #[cfg(feature = "svg")]
 #[cfg_attr(target_arch = "wasm32", optimize(size), inline(never))]
@@ -650,6 +666,7 @@ fn tile_layer(
 
   #[cfg(feature = "svg")]
   if tile_area > visible_area
+    && is_cut_by_area(&tiling, pixels)
     && let Some(svg) = resolve_svg(layer.image, context)
   {
     return Ok(
@@ -788,6 +805,7 @@ fn rasterize_pattern<const ROWS: bool>(
 
   #[cfg(feature = "svg")]
   if tile_area > visible_area
+    && is_cut_by_area(tiling, pixels)
     && let Some(svg) = resolve_svg(image, context)
   {
     return rasterize_visible_svg(&svg, tiling, pixels, context);
