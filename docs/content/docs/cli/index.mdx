@@ -41,7 +41,7 @@ Pages are A4 by default, and long documents flow onto more pages.
 
 Relative URLs resolve like in a browser. Two things differ:
 
-- `takumi` never loads `http` or `https` URLs.
+- An `http://` or `https://` input URL draws the HTML the server sends, without running scripts, and fetches its own stylesheets, images, and fonts. Local files keep the network closed unless you pass `--allow-net`.
 - It reads only the HTML file's directory, unless you [allow more](/docs/cli/file-access). Keep an untrusted HTML file in a directory of its own.
 
 For CSS support, see [Styles](/docs/styles).

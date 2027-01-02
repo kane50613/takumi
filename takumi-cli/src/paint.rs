@@ -18,8 +18,8 @@ use crate::{
 /// How far a box may cross a canvas edge before it counts as cut off, absorbing float error.
 const EDGE_TOLERANCE: f32 = 0.01;
 
-/// Describes what painting an HTML file draws: each box, text, and image, where it lands, and
-/// what it is filled with.
+/// Describes what painting an HTML file or URL draws: each box, text, and image, where it lands,
+/// and what it is filled with. Draws the HTML the server sends, without running scripts.
 #[derive(clap::Args)]
 #[command(after_help = "Examples:
   takumi paint card.html
