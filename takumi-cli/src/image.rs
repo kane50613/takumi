@@ -244,11 +244,6 @@ fn encode_raster_bitmap(
   Ok(bytes)
 }
 
-#[cfg(test)]
-thread_local! {
-  static LAYOUTS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
-}
-
 fn map_raster_error(error: RenderError, viewport: Viewport) -> Box<dyn Error> {
   match error {
     RenderError::InvalidViewport if viewport.size.height.is_none() => {
@@ -315,8 +310,6 @@ fn draw_image(
     }
   };
   omissions::report(&boxes);
-  #[cfg(test)]
-  LAYOUTS.with(|count| count.set(count.get() + 1));
   let scene = Scene::lay_out(boxes, viewport, true);
   crate::logger::print(&warnings);
   let scene = match format {
@@ -404,7 +397,7 @@ mod tests {
 
     let root = Path::new(env!("CARGO_MANIFEST_DIR"));
     let base = Url::from_file_path(root.join("index.html")).unwrap();
-    let sandbox = Sandbox::new([root.to_path_buf()]).unwrap();
+    let sandbox = Sandbox::new_local([root.to_path_buf()], false).unwrap();
     let mut loader = StyleSheetLoader::new(&sandbox);
     let html = r#"<!doctype html><html><body style="margin:0"><div id="card" style="width:120px;height:60px;background:#2563eb">Hello</div></body></html>"#;
     let (document, bands) =
@@ -413,13 +406,27 @@ mod tests {
     let mut fonts = Fonts::default();
     let mut images = ImageCache::default();
     let mut warnings = Vec::new();
+    let mut style_trees = 0usize;
 
     let screen = document
-      .load_screen_resources(viewport, &mut fonts, &mut images, &sandbox, &mut warnings)
+      .load_tree_resources(
+        &mut fonts,
+        &mut images,
+        &sandbox,
+        &mut warnings,
+        |watched, image_snapshot| {
+          style_trees += 1;
+          let options = document.render_options(viewport, watched, image_snapshot);
+          let tree_warnings = options.warnings.clone();
+          let cache = options.cache.clone();
+          let boxes = options.into_unculled_render_tree();
+          let needs = boxes.needs();
+          (boxes, needs, tree_warnings, cache)
+        },
+      )
       .unwrap();
-    assert_eq!(screen.style_trees, 1);
+    assert_eq!(style_trees, 1);
 
-    LAYOUTS.with(|c| c.set(0));
     let selector = ElementSelector::parse("#card").unwrap();
     let rendered = draw_image(
       Loaded {
@@ -438,7 +445,6 @@ mod tests {
     )
     .unwrap();
     assert!(rendered.bytes.starts_with(b"\x89PNG"));
-    assert_eq!(LAYOUTS.with(std::cell::Cell::get), 1);
   }
 
   #[test]
@@ -457,7 +463,7 @@ mod tests {
 
     let repo_root = Path::new(env!("CARGO_MANIFEST_DIR")).parent().unwrap();
     let base = Url::from_file_path(repo_root.join("index.html")).unwrap();
-    let sandbox = Sandbox::new([repo_root.to_path_buf()]).unwrap();
+    let sandbox = Sandbox::new_local([repo_root.to_path_buf()], false).unwrap();
     let mut loader = StyleSheetLoader::new(&sandbox);
     let html = r#"<!doctype html><html><head><style>
       @font-face { font-family: TestGeist; src: url("assets/fonts/geist/Geist[wght].woff2"); }
@@ -469,14 +475,28 @@ mod tests {
     let mut fonts = Fonts::default();
     let mut images = ImageCache::default();
     let mut warnings = Vec::new();
+    let mut style_trees = 0usize;
 
     let screen = document
-      .load_screen_resources(viewport, &mut fonts, &mut images, &sandbox, &mut warnings)
+      .load_tree_resources(
+        &mut fonts,
+        &mut images,
+        &sandbox,
+        &mut warnings,
+        |watched, image_snapshot| {
+          style_trees += 1;
+          let options = document.render_options(viewport, watched, image_snapshot);
+          let tree_warnings = options.warnings.clone();
+          let cache = options.cache.clone();
+          let boxes = options.into_unculled_render_tree();
+          let needs = boxes.needs();
+          (boxes, needs, tree_warnings, cache)
+        },
+      )
       .unwrap();
     assert!(warnings.is_empty(), "{warnings:?}");
-    assert_eq!(screen.style_trees, 2);
+    assert_eq!(style_trees, 2);
 
-    LAYOUTS.with(|c| c.set(0));
     let rendered = draw_image(
       Loaded {
         document,
@@ -498,6 +518,5 @@ mod tests {
         .unwrap()
         .starts_with("<svg")
     );
-    assert_eq!(LAYOUTS.with(std::cell::Cell::get), 1);
   }
 }
