@@ -616,9 +616,12 @@ mod imp {
                     .unwrap_or(first)
                 };
                 let end = ends_with[target];
-                // It lasts as long as an element around both, whose length waits for this one.
+                // It lasts as long as an element around both, whose length waits for this one. An
+                // element without an end of its own, or inside a fixed duration, adds no length.
                 let never_ends = end != target as u32
                   && end != NONE
+                  && e.has_own_end
+                  && (e.clip_anc == NONE || e.clip_anc < end)
                   && self.entries[end as usize].explicit_dur == OPEN
                   && (end..=last_inside[end as usize]).contains(&(i as u32));
                 if never_ends {
@@ -1657,6 +1660,33 @@ mod imp {
         w,
         [vec![(0, Some(1000)); 3], vec![(1000, Some(2000)); 3]].concat()
       );
+
+      let early = |duration| timed(Some("b"), Some("a - 0.5"), duration, []);
+      for (last, windows) in [
+        (early(None), vec![(1500, Some(2000))]),
+        (
+          timed(None, Some("0"), Some("3"), [early(Some("1"))]),
+          vec![(0, Some(2000)), (1500, Some(2000))],
+        ),
+      ] {
+        let (w, warns) = resolve(timed(
+          None,
+          Some("0"),
+          Some("2"),
+          [timed(
+            Some("P"),
+            Some("0"),
+            None,
+            [
+              timed(Some("a"), Some("0"), None, []),
+              timed(None, Some("0"), Some("2"), []),
+              last,
+            ],
+          )],
+        ));
+        assert_eq!(w, [vec![(0, Some(2000)); 4], windows].concat());
+        assert!(warns.is_empty(), "{warns:?}");
+      }
     }
   }
 }
