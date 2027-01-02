@@ -68,3 +68,43 @@ fn lossy_output() {
     assert!(ratio > 35.0, "{file}: {ratio} dB");
   }
 }
+
+#[test]
+fn jpeg_alpha_output() {
+  let make = |bg: &str| {
+    let class = format!("flex w-full h-full items-center justify-center {bg}");
+    let node = Node::container([Node::text("Opacity 10%".to_string())
+      .with_tw("text-[72px] font-bold text-white/10".parse().unwrap())])
+    .with_tw(class.parse().unwrap());
+    render(
+      RenderOptions::builder()
+        .viewport(Viewport::new((640, 200)))
+        .node(node)
+        .fonts(&CONTEXT)
+        .build(),
+    )
+    .unwrap()
+  };
+
+  let transparent = make("");
+  let over_black = make("bg-black");
+  let format = OutputFormat::Jpeg {
+    quality: Quality::default(),
+  };
+
+  let mut transparent_jpg = Vec::new();
+  write_image(&transparent, &mut transparent_jpg, format).unwrap();
+  fs::write(generated_path("jpeg_alpha_output.jpg"), &transparent_jpg).unwrap();
+
+  let mut black_jpg = Vec::new();
+  write_image(&over_black, &mut black_jpg, format).unwrap();
+
+  let (w1, h1, decoded_transparent) = decode_rgba(&transparent_jpg);
+  let (w2, h2, decoded_black) = decode_rgba(&black_jpg);
+  assert_eq!((w1, h1), (w2, h2));
+  let ratio = psnr(&decoded_black, &decoded_transparent);
+  assert!(
+    ratio > 45.0,
+    "transparent JPEG diverged from black background: {ratio} dB"
+  );
+}
