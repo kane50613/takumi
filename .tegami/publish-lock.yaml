@@ -1,232 +1,391 @@
 core:changelogs:
-  - content: "---\npackages:\n  takumi-pdf:\n    type: patch\n---\n\n# Large tables and text render faster\n\nPDF rendering reads font metadata once on load and reuses its buffers from one text run to the next.\n"
-    filename: pdf-text-emit-speed.md
+  - content: "---\npackages:\n  takumi-core:\n    type: minor\n  takumi:\n    type: minor\n  takumi-pdf:\n    type: minor\n  takumi-paint:\n    type: minor\n  takumi-cli:\n    type: minor\n  \"@takumi-rs/core\":\n    type: minor\n  \"@takumi-rs/wasm\":\n    type: minor\n  \"@takumi-rs/cli\":\n    type: minor\n  takumi-js:\n    type: minor\n  \"@takumi-rs/image-response\":\n    type: minor\n---\n\n# Broader CSS values, 2D-equivalent 3D transforms, and `clip: rect()`\n\nStylesheets written for browsers now parse more standard and prefixed values without warnings.\n\n- `align-self`, `justify-self`, and `place-self` accept `auto`, `align-items` and `align-self` accept `first baseline`, and `justify-content` accepts `left` and `right`.\n- Linear gradients accept side corners in either order (`to right bottom`), and `@charset` parses without a warning.\n- `-webkit-sticky`, `-webkit-calc()`, `-webkit-fill-available`, `-moz-available`, and the `-webkit-` and `-moz-` forms of `min-content`, `max-content`, and `fit-content` work like their standard names.\n- `translate3d()`, `translateZ(0)`, `scale3d()`, three-value `scale`, `rotateZ()`, and `matrix3d()` work whenever they equal a 2D transform without perspective or Z depth, and a zero Z scale hides the box.\n- `clip: rect()` clips absolutely and fixed positioned elements, matching common screen-reader-only hide rules.\n\n```css\n/* Before: ignored, so the absolutely positioned element stayed visible */\n/* After: clips the element to an empty box and hides it */\n.sr-only {\n  position: absolute;\n  clip: rect(0, 0, 0, 0);\n}\n.badge {\n  position: -webkit-sticky;\n  justify-content: right;\n  background-image: linear-gradient(to right bottom, #10b981, #2563eb);\n  transform: translate3d(12px, 0, 0) rotateZ(4deg);\n  scale: 1.1 1.1 1;\n}\n```\n"
+    filename: css-values-transforms-and-clip.md
     v: 0.0.0
-  - content: "---\npackages:\n  takumi-svg:\n    type: minor\n  takumi-raster:\n    type: minor\n  takumi-core:\n    type: minor\n  takumi:\n    type: minor\n  takumi-pdf:\n    type: minor\n  \"@takumi-rs/core\":\n    type: minor\n  \"@takumi-rs/wasm\":\n    type: minor\n---\n\n# `text-box` trims the space above and below text\n\n```jsx\n<div style={{ padding: 16, textBox: \"trim-both cap alphabetic\" }}>Buy now</div>\n```\n\nWith `textBox` on a button or a title, its text is measured from the cap height of the first line to the baseline of the last. Equal padding then looks equal above and below the label. `text-box-trim` and `text-box-edge` work on their own too.\n"
-    filename: text-box.md
+  - content: "---\npackages:\n  \"@takumi-rs/helpers\":\n    type: minor\n  takumi-js:\n    type: minor\n---\n\n# `defaultStyles` is deprecated, use a style sheet\n\nThe `defaultStyles` option of `jsx` and `fromJsx()` and the exported `defaultStylePresets` still work and go away in v3. Your own CSS wins over the browser defaults of an element, so a rule does the same.\n\n#### Migration\n\nAn entry replaced all defaults of an element. A rule changes only what it names. In the `base` layer, `tw` classes still win.\n\n```diff\n- await render(<Card />, {\n-   jsx: {\n-     defaultStyles: { ...defaultStylePresets, h1: { ...defaultStylePresets.h1, margin: 0 } },\n-   },\n- });\n+ await render(<Card />, { css: \"@layer base { h1 { margin: 0 } }\" });\n```\n\nIn place of `defaultStyles: false`, reset what you need, such as `@layer base { h1, h2, p, ul { margin: 0; padding: 0 } }`.\n"
+    filename: deprecate-default-styles.md
     v: 0.0.0
-  - content: "---\npackages:\n  takumi-js:\n    type: patch\n  takumi-pdf:\n    type: patch\n  takumi-paint:\n    type: patch\n  \"@takumi-rs/helpers\":\n    type: patch\n---\n\n# The first render in a new process starts sooner\n\nThe JSX converter loads only when a document uses JSX, and the CommonJS build of `takumi-pdf` no longer starts the ES module loader. The first PDF of a new Node process is ready about 6 ms sooner from CommonJS and 1 ms sooner from an ES module.\n"
-    filename: first-render.md
+  - content: "---\npackages:\n  takumi-js:\n    type: patch\n  \"@takumi-rs/core\":\n    type: patch\n  \"@takumi-rs/wasm\":\n    type: patch\n  \"@takumi-rs/cli\":\n    type: patch\n  \"@takumi-rs/helpers\":\n    type: patch\n---\n\n# Ship generated `CSS.md` support reference in npm packages\n\n`@takumi-rs/core`, `@takumi-rs/wasm`, `takumi-js`, and `@takumi-rs/cli` now ship a compact, generated `CSS.md` that lists every supported CSS property and sums up at-rules, selectors, units, and functions. It is generated from the tables that parse your CSS. Each package's `README.md` and exported style type doc comments (`Declarations`, `StyleRule`, `CssInput`, `NodeMetadata`) link to the reference.\n"
+    filename: npm-css-reference.md
     v: 0.0.0
-  - content: "---\npackages:\n  takumi-pdf:\n    type: patch\n---\n\n# Long PDFs without `position: fixed` render faster\n\nA PDF of a 2,000-row table takes about 8% less time on four threads, and about 5 MB less memory at its peak.\n"
-    filename: pdf-without-fixed.md
+  - content: "---\npackages:\n  takumi-core:\n    type: patch\n  takumi:\n    type: patch\n  takumi-pdf:\n    type: patch\n  takumi-paint:\n    type: patch\n  takumi-cli:\n    type: patch\n  \"@takumi-rs/core\":\n    type: patch\n  \"@takumi-rs/wasm\":\n    type: patch\n  \"@takumi-rs/cli\":\n    type: patch\n---\n\n# Large pages with utility classes resolve styles four times as fast\n\nA page whose stylesheet registers many `@property` rules, as Tailwind CSS v4 writes them, no longer copies a custom property whose value stays the same. The style tree of a large page takes 97 ms instead of 388 ms. The output does not change.\n"
+    filename: custom-property-writes.md
     v: 0.0.0
-  - content: "---\npackages:\n  takumi-core:\n    type: patch\n  takumi:\n    type: patch\n  \"@takumi-rs/core\":\n    type: patch\n  \"@takumi-rs/wasm\":\n    type: patch\n  takumi-pdf:\n    type: patch\n---\n\n# Repeated paragraphs render faster\n\nTakumi can reuse the glyphs and positions of a whole paragraph when the text and font settings match. Longer paragraphs take up more of the font’s existing shaping budget.\n"
-    filename: repeated-paragraphs.md
+  - content: "---\npackages:\n  takumi-core:\n    type: patch\n  takumi:\n    type: patch\n  takumi-pdf:\n    type: patch\n  takumi-paint:\n    type: patch\n  takumi-cli:\n    type: patch\n  \"@takumi-rs/core\":\n    type: patch\n  \"@takumi-rs/wasm\":\n    type: patch\n  \"@takumi-rs/cli\":\n    type: patch\n---\n\n# Warn about CSS that is not supported without blaming its spelling\n\nA real property that Takumi does not draw yet no longer comes with advice about its spelling.\n\n```css\n.title {\n  writing-mode: vertical-rl;\n}\n/* Before: ignored the property `writing-mode` …, since takumi does not support it. Check its spelling. */\n/* After:  ignored the property `writing-mode` …, since takumi does not support it. */\n```\n\nValues that change nothing stay silent, such as `border-image: none`, `zoom: 1`, `background-attachment: scroll`, and `text-rendering: optimizeLegibility`. So does `scrollbar-color`. A missing generic font such as `sans-serif` is not blamed on the name, and a missing monospaced font has a message of its own.\n"
+    filename: accurate-warnings.md
     v: 0.0.0
-  - content: "---\npackages:\n  takumi-core:\n    type: patch\n  takumi:\n    type: patch\n  takumi-pdf:\n    type: patch\n  \"@takumi-rs/core\":\n    type: patch\n  \"@takumi-rs/wasm\":\n    type: patch\n---\n\n# Long tables render faster\n\nRows with the same styles and structure share their layout work, and equal text in a column is measured once. A PDF of a 2,000-row table takes about 6% less time on native and 8% less in WebAssembly.\n"
-    filename: table-row-reuse.md
+  - content: "---\npackages:\n  takumi-core:\n    type: patch\n  takumi:\n    type: patch\n  takumi-pdf:\n    type: patch\n  takumi-paint:\n    type: patch\n  takumi-cli:\n    type: patch\n  \"@takumi-rs/core\":\n    type: patch\n  \"@takumi-rs/wasm\":\n    type: patch\n  \"@takumi-rs/cli\":\n    type: patch\n---\n\n# Large transparent WebP images take less memory\n\nA lossy WebP with transparency takes less memory and time to decode and scale, most of all when its alpha is stored plainly, as encoders usually do. A page with a large one went from 385 ms and 417 MB to 248 ms and 104 MB. Pixels stay the same.\n"
+    filename: webp-alpha-row-scale.md
     v: 0.0.0
-  - content: "---\npackages:\n  \"@takumi-rs/helpers\":\n    type: patch\n  takumi-pdf:\n    type: patch\n  takumi-cli:\n    type: patch\n---\n\n# Clearer hints for relative font paths, uncovered PDF characters, and root paths\n\nA relative path in `fonts` now explains that a string is fetched as a URL.\n\n```js\nawait render(card, { fonts: [\"./fonts/Brand.woff2\"] });\n// Before: the error of `fetch`\n// After: Cannot fetch relative font path \"./fonts/Brand.woff2\". Pass a full http(s) URL, or read the file and pass its bytes in { data }.\n```\n\n`PdfError::UncoveredCharacters` now mentions setting `uncoveredText` to `\"placeholder\"` or `\"blank\"`. In `takumi-cli`, a denied path directly under `/` or a drive root now explains that a leading `/` resolves from the filesystem root instead of suggesting `--allow-read /`.\n"
-    filename: clearer-error-hints.md
+  - content: "---\npackages:\n  takumi-raster:\n    type: patch\n  takumi:\n    type: patch\n  takumi-cli:\n    type: patch\n  \"@takumi-rs/core\":\n    type: patch\n  \"@takumi-rs/wasm\":\n    type: patch\n  \"@takumi-rs/cli\":\n    type: patch\n---\n\n# JPEG output blends translucent pixels over black\n\nSemi-transparent elements and antialiased edges on a transparent canvas now blend over black when encoded as JPEG instead of keeping their unmultiplied RGB channels at full brightness. Opaque images stay on the unchanged fast path.\n"
+    filename: jpeg-alpha-over-black.md
     v: 0.0.0
-  - content: "---\npackages:\n  \"@takumi-rs/wasm\":\n    type: patch\n  takumi-pdf:\n    type: patch\n---\n\n# The WebAssembly downloads are smaller\n\nFont code that takumi never runs is left out of `@takumi-rs/wasm` and `takumi-pdf`.\n"
-    filename: font-wasm-size.md
+  - content: "---\npackages:\n  takumi-raster:\n    type: patch\n  takumi:\n    type: patch\n  \"@takumi-rs/core\":\n    type: patch\n---\n\n# Animations export faster on one thread\n\n`write_animation` styles each frame once when it has a single thread. A GIF of 60 small cards takes about 14% less time per frame. The output is byte-identical.\n"
+    filename: one-thread-animation.md
     v: 0.0.0
-  - content: "---\npackages:\n  takumi-raster:\n    type: patch\n  takumi:\n    type: patch\n  \"@takumi-rs/core\":\n    type: patch\n  \"@takumi-rs/wasm\":\n    type: patch\n---\n\n# Large photos shown small render faster\n\nA photo drawn much smaller than its file is scaled down once and kept in the image cache. A card that shows one 2400 × 1601 photo as six 64px avatars renders in 2.0 ms instead of 27.1 ms on one core.\n"
-    filename: photo-thumbnails.md
+  - content: "---\npackages:\n  takumi-raster:\n    type: patch\n  takumi:\n    type: patch\n  \"@takumi-rs/core\":\n    type: patch\n  \"@takumi-rs/wasm\":\n    type: patch\n---\n\n# Curves with huge coordinates stay inside their shape\n\nA quadratic curve with coordinates in the hundreds of millions could paint pixels outside its own bounds.\n"
+    filename: huge-curves.md
     v: 0.0.0
-  - content: "---\npackages:\n  takumi-raster:\n    type: patch\n  takumi:\n    type: patch\n  \"@takumi-rs/core\":\n    type: patch\n  \"@takumi-rs/wasm\":\n    type: patch\n---\n\n# Images with text render faster\n\nGlyphs now blend all color channels of a pixel at once. Cards and pages with a lot of text gain the most, and the pixels stay the same.\n"
-    filename: faster-glyphs.md
+  - content: "---\npackages:\n  takumi-core:\n    type: patch\n  takumi-raster:\n    type: patch\n  takumi:\n    type: patch\n  \"@takumi-rs/core\":\n    type: patch\n---\n\n# PNG rendering on Alpine Linux is up to 1.9 times as fast\n\nOn musl Linux, a renderer with the default cache budget or a larger one keeps the large buffers of a PNG render for the next one, for images up to 2.8 megapixels. With four cores, Alpine draws 2,200 images per second instead of 1,200. Use one renderer for all requests to get this.\n"
+    filename: reuse-large-buffers.md
     v: 0.0.0
-  - content: "---\npackages:\n  takumi-raster:\n    type: patch\n  takumi:\n    type: patch\n  \"@takumi-rs/core\":\n    type: patch\n  \"@takumi-rs/wasm\":\n    type: patch\n---\n\n# Animations with a static gradient render faster\n\nRust's `render_animation` reuses an opaque gradient that covers the frame while other elements move. Streaming encoders keep their existing memory use.\n"
-    filename: animation-background.md
+  - content: "---\npackages:\n  takumi-core:\n    type: patch\n  takumi-raster:\n    type: patch\n  takumi:\n    type: patch\n  \"@takumi-rs/core\":\n    type: patch\n  \"@takumi-rs/wasm\":\n    type: patch\n---\n\n# Lossless WebP encodes photos and gradients several times faster\n\nCards with photos or gradients now export to lossless WebP much faster. On one thread, a 1200x630 card with a photo encodes 7 to 9 times as fast and a gradient card 4 times as fast, with files up to 2% larger. In WebAssembly, a whole card with a photo renders 1.6 to 1.9 times as fast. Flat cards keep their bytes.\n"
+    filename: faster-lossless-webp.md
     v: 0.0.0
-  - content: "---\npackages:\n  takumi-raster:\n    type: patch\n  takumi:\n    type: patch\n  \"@takumi-rs/core\":\n    type: patch\n  \"@takumi-rs/wasm\":\n    type: patch\n---\n\n# Animated GIFs encode faster\n\nThe GIF encoder looks for pixels to clear only where a frame changed. A 300-frame animation encodes 8 to 21% faster on four threads, with byte-identical output.\n"
-    filename: gif-changed-region.md
+  - content: "---\npackages:\n  takumi-core:\n    type: patch\n  takumi-raster:\n    type: patch\n  takumi:\n    type: patch\n  \"@takumi-rs/core\":\n    type: patch\n  \"@takumi-rs/wasm\":\n    type: patch\n---\n\n# Repeated templates export to PNG faster\n\nLarge, detailed PNGs can render faster when a template changes text over the same photo or gradient. In a Node WASM dashboard benchmark, each render went from about 12.3 ms to 8.0 ms. Keep the same renderer alive across calls so it can reuse parts of the compressed PNG.\n"
+    filename: reuse-png-segments.md
     v: 0.0.0
-  - content: "---\npackages:\n  \"@takumi-rs/wasm\":\n    type: patch\n---\n\n# WebAssembly encodes JPEG faster\n\nA 1200×630 photo at quality 75 now takes about a third less time to render to JPEG in WebAssembly. The output is byte-identical.\n"
-    filename: wasm-jpeg-speed.md
+  - content: "---\npackages:\n  takumi-raster:\n    type: patch\n  takumi:\n    type: patch\n  \"@takumi-rs/core\":\n    type: patch\n---\n\n# Cards with a photo draw in half the time on x86\n\nSampling a photo uses the AVX2 or AVX-512 instructions of the CPU. A card with a JPEG background went from 5.1 ms to 2.4 ms of drawing on one core.\n"
+    filename: faster-photo-sampling.md
     v: 0.0.0
-  - content: "---\npackages:\n  takumi-core:\n    type: patch\n  takumi-raster:\n    type: patch\n  takumi:\n    type: patch\n  \"@takumi-rs/core\":\n    type: patch\n  \"@takumi-rs/wasm\":\n    type: patch\n---\n\n# Cards with matching shadows render faster\n\nTakumi reuses blurred shadow masks when cards have the same coverage, blur and crop. It keeps a mask when the same shadow comes twice in a row.\n"
-    filename: repeated-shadows.md
+  - content: "---\npackages:\n  takumi-core:\n    type: patch\n  takumi:\n    type: patch\n  \"@takumi-rs/core\":\n    type: patch\n  \"@takumi-rs/wasm\":\n    type: patch\n---\n\n# Images drawn once no longer fill the cache\n\nA server that draws a new photo for every request kept them all until the cache was full. Images nobody has drawn again now share an eighth of `maxBytes`, except for the newest one and images under 64 KiB. In a test with a new photo each time, peak memory went from 164 MB to 52 MB. Images that return stay in the cache as before.\n"
+    filename: images-seen-once.md
     v: 0.0.0
-  - content: "---\npackages:\n  takumi-js:\n    type: patch\n---\n\n# The first render starts sooner after `require()`\n\n`require(\"takumi-js\")` now loads the native renderer through Node's own module loader, so the first card in a new process is ready about 6 ms sooner. `import` works as before.\n"
-    filename: node-commonjs-start.md
+  - content: "---\npackages:\n  takumi-core:\n    type: patch\n  takumi-raster:\n    type: patch\n  takumi-svg:\n    type: patch\n  takumi:\n    type: patch\n  takumi-cli:\n    type: patch\n  takumi-js:\n    type: patch\n  \"@takumi-rs/core\":\n    type: patch\n  \"@takumi-rs/wasm\":\n    type: patch\n  \"@takumi-rs/cli\":\n    type: patch\n---\n\n# PNG images encode almost three times as fast\n\nOn eight 1200x630 cards, encoding PNG takes 26 ms instead of 70 ms on one native core, and 24 ms instead of 41 ms in WebAssembly. Pixels stay the same and files are about 1% smaller. Animated PNGs that mix flat and detailed frames get up to 15% smaller. The bytes of PNG files change, also inside SVG output, and a GIF can list its colors in another order.\n"
+    filename: faster-png-encoding.md
     v: 0.0.0
-  - content: "---\npackages:\n  takumi-raster:\n    type: patch\n  takumi:\n    type: patch\n  \"@takumi-rs/core\":\n    type: patch\n---\n\n# Bitmap backgrounds render faster in native builds\n\nNative renders take less time to draw bitmap backgrounds that land between pixels. This can speed up a photo under animated text.\n"
-    filename: faster-fractional-backgrounds.md
+  - content: "---\npackages:\n  takumi-raster:\n    type: patch\n  takumi:\n    type: patch\n  takumi-cli:\n    type: patch\n  \"@takumi-rs/core\":\n    type: patch\n  \"@takumi-rs/wasm\":\n    type: patch\n  \"@takumi-rs/cli\":\n    type: patch\n---\n\n# Large and repeating backgrounds draw only what is visible\n\nPages with large gradient or blended backgrounds, or with tiny repeating tiles, render faster and use less memory. One wide page went from 8.6 s and 816 MB to 0.44 s and 56 MB. Pixels stay the same.\n"
+    filename: clip-background-tiles.md
     v: 0.0.0
-  - content: "---\npackages:\n  takumi-raster:\n    type: patch\n  takumi:\n    type: patch\n---\n\n# Render animation frames on several cores\n\nRust's `render_animation` can draw frames on several cores for both single-scene and multi-scene animations. It returns the frames in playback order.\n"
-    filename: parallel-animation-frames.md
+  - content: "---\npackages:\n  takumi-raster:\n    type: patch\n  takumi:\n    type: patch\n  \"@takumi-rs/core\":\n    type: patch\n  \"@takumi-rs/wasm\":\n    type: patch\n---\n\n# Decoded bitmaps are scaled down once\n\nA bitmap passed as decoded pixels is scaled down close to its drawn size once, and later renders draw from that copy. This covers `background-image`, which scaled it again for every image, and `<img>` with an odd width or height.\n"
+    filename: reuse-scaled-photos.md
+    v: 0.0.0
+  - content: "---\npackages:\n  takumi-core:\n    type: patch\n  takumi:\n    type: patch\n  \"@takumi-rs/core\":\n    type: patch\n  \"@takumi-rs/wasm\":\n    type: patch\n---\n\n# Photos resize faster on native and WebAssembly\n\nImage resizing now processes four rows at a time with AVX-512, AVX2, NEON, and WebAssembly SIMD128 instructions, with byte-identical output. Fresh 1200×630 PNG photo cards render 13 to 35% faster on one native core and 8 to 21% faster in WebAssembly.\n"
+    filename: faster-image-resizing.md
+    v: 0.0.0
+  - content: "---\npackages:\n  takumi-core:\n    type: minor\n  takumi-raster:\n    type: patch\n  takumi-svg:\n    type: patch\n  takumi-pdf:\n    type: patch\n  takumi-cli:\n    type: minor\n  takumi:\n    type: minor\n  \"@takumi-rs/core\":\n    type: minor\n  \"@takumi-rs/cli\":\n    type: minor\n---\n\n# Sequence multi-scene films in one HTML file with `data-start` and `data-duration`\n\nElements carrying `data-start` or `data-duration` now live in layout only during their `[start, end)` window and run a local clock starting at `0` when they enter. Scenes chain automatically in document order when `data-start` is omitted, or reference another element's `id` with an optional offset such as `data-start=\"intro - 0.5\"` for overlaps. Styles, fonts, and persistent untimed layers stay in one HTML document across the CLI (`.mp4`, `.webm`, `.mov`, `.gif`, `.apng`, `.webp`, `--sheet`, `--at`), Node (`@takumi-rs/core`), and Rust. Timed elements are not in the WebAssembly build (`@takumi-rs/wasm`) yet.\n\n```html\n<section id=\"plain\" data-duration=\"3.4\">…</section>\n<section id=\"forest\" data-start=\"plain - 0.6\" data-duration=\"4\">…</section>\n<div class=\"train\"></div>\n```\n\n```sh\ntakumi climb.html -o climb.mp4\n```\n"
+    filename: one-file-films.md
+    v: 0.0.0
+  - content: "---\npackages:\n  takumi-core:\n    type: patch\n  takumi-raster:\n    type: patch\n  takumi:\n    type: patch\n  \"@takumi-rs/core\":\n    type: patch\n  \"@takumi-rs/wasm\":\n    type: patch\n  takumi-pdf:\n    type: patch\n---\n\n# Hebrew, Hangul and Indic text shapes more correctly\n\nThe font parser and the text shaper are up to date with their sources. Hebrew double yod with patah, Hangul jamo, Indic vowel signs and required kerning draw as the font intends, and damaged font files are rejected earlier.\n"
+    filename: font-forks.md
+    v: 0.0.0
+  - content: "---\npackages:\n  \"@takumi-rs/wasm\":\n    type: patch\n  takumi-pdf:\n    type: patch\n---\n\n# Smaller WebAssembly downloads\n\nWith gzip, the image module is 4.8 KB smaller and the PDF module is 6.5 KB smaller. With Brotli, they are 3.3 KB and 4.6 KB smaller. The uncompressed files grow by about 18 KB each.\n"
+    filename: wasm-data-segments.md
+    v: 0.0.0
+  - content: "---\npackages:\n  takumi-core:\n    type: patch\n  takumi-pdf:\n    type: patch\n  \"@takumi-rs/wasm\":\n    type: patch\n---\n\n# The WebAssembly downloads are smaller\n\nThe image module is 4.4 KB smaller after gzip and the PDF module 2.4 KB smaller. Renders take the same time and look the same. Warnings now print invisible Unicode characters as they are.\n"
+    filename: smaller-unicode-tables.md
+    v: 0.0.0
+  - content: "---\npackages:\n  takumi-core:\n    type: patch\n  takumi-raster:\n    type: patch\n  \"@takumi-rs/wasm\":\n    type: patch\n---\n\n# The first image on a cold Worker takes 11% less CPU\n\nThe engine has less code to compile before it can draw. The first 1200×630 card in `workerd` went from 87 ms to 77 ms of CPU.\n"
+    filename: faster-cold-start.md
+    v: 0.0.0
+  - content: "---\npackages:\n  takumi-js:\n    type: patch\n  takumi-pdf:\n    type: patch\n---\n\n# Clearer errors and option hints for common mistakes\n\nCalling `render()` with `format: \"svg\"` now points to `renderSvg()`, calling `renderAnimation()` with two arguments points to the single-object form, and unknown option warnings now hint at `timeMs`, `emoji`, `outline`, `size`, `pdfa`, `authors`, `description`, and `lang`.\n\n```ts\nawait render(card, { width: 1200, height: 630, format: \"svg\" });\n\n// Before\n// Error: InvalidArg, unknown variant `svg`, expected one of `webp`, `png`, `jpeg`, `ico`, `raw`\n\n// After\n// TypeError: render() does not output SVG. Call `renderSvg(element, options)` instead.\n```\n"
+    filename: clearer-option-errors.md
+    v: 0.0.0
+  - content: "---\npackages:\n  takumi-cli:\n    type: minor\n  \"@takumi-rs/cli\":\n    type: minor\n  takumi-pdf:\n    type: minor\n  takumi-raster:\n    type: minor\n  takumi-svg:\n    type: minor\n  takumi:\n    type: minor\n---\n\n# Render paged documents as one image per page\n\n- Render paginated documents as one PNG, JPEG, WebP, or SVG per page with a `%d` (or zero-padded `%03d`) placeholder in `-o`, matching the PDF layout (`@page` rules, margin boxes, `--page`, `--margin`, `--pages`, `--header`, `--footer`, `--background`, `--dpr`, and `--quality`).\n\n  ```sh\n  takumi report.html -o page-%02d.png --dpr 2\n  # writes page-01.png, page-02.png, ...\n  ```\n"
+    filename: cli-page-images.md
+    v: 0.0.0
+  - content: "---\npackages:\n  takumi-pdf:\n    type: minor\n  takumi-core:\n    type: minor\n---\n\n# Add bleed to printed pages\n\nSet `@page { bleed: 3mm }` to print 3 mm beyond each edge. The PDF records the finished size in TrimBox and the extent of the bleed in BleedBox. Page backgrounds paint to the bleed edge.\n"
+    filename: pdf-page-bleed.md
+    v: 0.0.0
+  - content: "---\npackages:\n  takumi-pdf:\n    type: patch\n  takumi-cli:\n    type: patch\n  \"@takumi-rs/cli\":\n    type: patch\n---\n\n# PDFs and page images show animations of headers, footers, and narrow pages at their end\n\nThe CLI draws a PDF or a page image when its CSS animations have ended. It now also counts animations in `--header` and `--footer`, and those in `@media` rules for the width between the margins.\n"
+    filename: pdf-single-tree-settling.md
+    v: 0.0.0
+  - content: "---\npackages:\n  takumi-pdf:\n    type: minor\n  takumi-core:\n    type: minor\n---\n\n# Print crop marks and registration crosses\n\nUse `@page { marks: crop cross }` to draw both sets of marks outside the bleed. Crop marks give the page a 6 pt bleed unless you set a different length.\n"
+    filename: pdf-page-marks.md
+    v: 0.0.0
+  - content: "---\npackages:\n  takumi-pdf:\n    type: minor\n  takumi-core:\n    type: minor\n---\n\n# Accept CSS lengths for PDF margins, page sizes, and viewports\n\n`margin`, `size`, and `viewport` now accept CSS length strings such as `\"2cm\"`, `\"1cm 2cm\"`, `\"letter landscape\"`, `\"210mm 297mm\"`, and `{ width: \"80mm\" }` alongside numbers in CSS px.\n\n```ts\n// Before\nawait render(report, { margin: 76, size: { width: 794, height: 1123 } });\n\n// After\nawait render(report, { margin: \"2cm\", size: \"210mm 297mm\" });\nawait render(receipt, { viewport: { width: \"80mm\" } });\n```\n"
+    filename: pdf-css-lengths.md
+    v: 0.0.0
+  - content: "---\npackages:\n  takumi-js:\n    type: minor\n---\n\n# Export ImageResponse from takumi-js\n\n`ImageResponse`, `ImageResponseOptions`, and `ImageResponseResult` are now exported directly from `takumi-js`. `takumi-js/response` remains available for existing imports.\n\n```ts\n// Before\nimport { ImageResponse } from \"takumi-js/response\";\n\n// After\nimport { ImageResponse } from \"takumi-js\";\n```\n"
+    filename: root-image-response.md
+    v: 0.0.0
+  - content: "---\npackages:\n  takumi-cli:\n    type: minor\n  \"@takumi-rs/cli\":\n    type: minor\n  takumi-core:\n    type: patch\n  takumi-raster:\n    type: patch\n---\n\n# Render CSS animations, video, and contact sheets from the CLI\n\n`takumi` now renders CSS `@keyframes` animations directly to `.gif`, `.apng`, and animated `.webp` (when timeline flags such as `--fps` are passed), encodes `.mp4`, `.webm`, and `.mov` through `ffmpeg`, samples any moment with `--at`, and builds labeled contact sheets with `--sheet`.\n\nStill images and PDFs now default to the end of finite CSS animations so fade-in pages appear settled. Pass `--at 0s` to preserve the previous `0ms` frame:\n\n```sh\n# Before (rendered at 0ms)\ntakumi card.html -o card.png\n\n# After (default settles finite animations; pass --at 0s for 0ms)\ntakumi card.html -o card.png --at 0s\n```\n"
+    filename: cli-animation.md
+    v: 0.0.0
+  - content: "---\npackages:\n  takumi-cli:\n    type: patch\n  \"@takumi-rs/cli\":\n    type: patch\n  takumi-core:\n    type: patch\n  takumi-svg:\n    type: patch\n---\n\n# Large pages render up to twice as fast from the CLI\n\n`takumi` keeps the styles it computed while finding fonts and images, and lays out a page once for a PNG, JPEG, WebP, SVG, or `takumi paint`. A large page takes 0.9 s instead of 2.1 s. The output does not change.\n"
+    filename: cli-single-layout.md
+    v: 0.0.0
+  - content: "---\npackages:\n  takumi-cli:\n    type: minor\n  \"@takumi-rs/cli\":\n    type: minor\n  takumi-core:\n    type: minor\n---\n\n# Add `takumi css` command to inspect supported CSS directly from the engine\n\n`takumi css` lists every supported CSS property, at-rule, selector, unit, and function directly from `takumi-core`'s own style tables, answers single-property and prefix queries (`takumi css box-shadow`, `takumi css grid`, `takumi css backdrop-blur`), and emits structured JSON with `--json`.\n\n```sh\ntakumi css box-shadow\ntakumi css --json\n```\n\nUnsupported-property warnings in the CLI now point to `takumi css <name>` and name the nearest supported property when one is known. Rust users can read the same catalog through `takumi-core`'s opt-in `css-catalog` feature.\n"
+    filename: cli-css-command.md
+    v: 0.0.0
+  - content: "---\npackages:\n  takumi-cli:\n    type: patch\n  \"@takumi-rs/cli\":\n    type: patch\n---\n\n# Pages with more than 1,024 files render with a warning\n\nThe CLI tries up to 1,024 files for a page, skips the rest, and names each in a warning. Before, the whole render failed. A file above 32 MiB, or 256 MiB in total, still ends the render.\n"
+    filename: cli-resource-cap-warning.md
+    v: 0.0.0
+  - content: "---\npackages:\n  takumi-cli:\n    type: minor\n  \"@takumi-rs/cli\":\n    type: minor\n---\n\n# One command for every format, and web pages as input\n\n`takumi <input> -o <output>` renders every format, and the extension of the output picks it. The `image` and `pdf` commands are gone.\n\n- The input can be an `http://` or `https://` address. takumi draws the HTML the server sends and runs no scripts. A local file may fetch public addresses with `--allow-net`.\n- A file outside the readable directories is skipped with a warning. It ended the command with exit code 3 before.\n- `takumi paint` prints to standard output without `-o`.\n- An `.svg` input is as wide as the SVG says and has no margin around it.\n- An input such as `.tsx`, `.md`, or `.css` is an error that says what takumi reads. Its text was drawn before.\n\n#### Migration\n\n```diff\n- takumi image card.html -o card.png\n- takumi pdf invoice.html -o invoice.pdf\n+ takumi card.html -o card.png\n+ takumi invoice.html -o invoice.pdf\n```\n"
+    filename: cli-short-form-and-urls.md
     v: 0.0.0
 core:packages:
   - id: npm:takumi-workspace
     updated: false
-  - id: npm:@takumi-rs/image-response
-    updated: true
-  - changelogIds:
-      - pdf-text-emit-speed.md
-      - text-box.md
-      - first-render.md
-      - pdf-without-fixed.md
-      - repeated-paragraphs.md
-      - table-row-reuse.md
-      - clearer-error-hints.md
-      - font-wasm-size.md
-    id: npm:takumi-pdf
-    updated: true
-  - id: npm:@takumi-rs/bindings-js
-    updated: true
   - id: npm:docs
     updated: false
   - changelogIds:
-      - text-box.md
-      - photo-thumbnails.md
-      - repeated-paragraphs.md
-      - table-row-reuse.md
-      - faster-glyphs.md
-      - animation-background.md
-      - gif-changed-region.md
-      - wasm-jpeg-speed.md
-      - font-wasm-size.md
-      - repeated-shadows.md
-    id: npm:@takumi-rs/wasm
+      - css-values-transforms-and-clip.md
+    id: npm:@takumi-rs/image-response
     updated: true
   - changelogIds:
-      - first-render.md
-      - node-commonjs-start.md
-    id: npm:takumi-js
+      - deprecate-default-styles.md
+      - npm-css-reference.md
+    id: npm:@takumi-rs/helpers
+    updated: true
+  - id: npm:@takumi-rs/bindings-js
     updated: true
   - changelogIds:
-      - first-render.md
+      - custom-property-writes.md
+      - css-values-transforms-and-clip.md
+      - accurate-warnings.md
+      - webp-alpha-row-scale.md
     id: npm:takumi-paint
     updated: true
   - changelogIds:
-      - first-render.md
-      - clearer-error-hints.md
-    id: npm:@takumi-rs/helpers
-    updated: true
-  - changelogIds:
-      - text-box.md
-      - photo-thumbnails.md
-      - repeated-paragraphs.md
-      - table-row-reuse.md
-      - faster-fractional-backgrounds.md
-      - faster-glyphs.md
-      - animation-background.md
-      - gif-changed-region.md
-      - repeated-shadows.md
+      - jpeg-alpha-over-black.md
+      - one-thread-animation.md
+      - huge-curves.md
+      - reuse-large-buffers.md
+      - faster-lossless-webp.md
+      - custom-property-writes.md
+      - css-values-transforms-and-clip.md
+      - reuse-png-segments.md
+      - faster-photo-sampling.md
+      - images-seen-once.md
+      - faster-png-encoding.md
+      - npm-css-reference.md
+      - accurate-warnings.md
+      - clip-background-tiles.md
+      - reuse-scaled-photos.md
+      - faster-image-resizing.md
+      - one-file-films.md
+      - font-forks.md
+      - webp-alpha-row-scale.md
     id: npm:@takumi-rs/core
     updated: true
-  - id: npm:waku-ssr
-    updated: false
-  - id: npm:example-generate-invoice
-    updated: false
-  - id: npm:ffplay
-    updated: false
-  - id: npm:example-tanstack-start
-    updated: false
-  - id: npm:ffmpeg-keyframe-animation
-    updated: false
+  - changelogIds:
+      - jpeg-alpha-over-black.md
+      - huge-curves.md
+      - faster-lossless-webp.md
+      - wasm-data-segments.md
+      - custom-property-writes.md
+      - css-values-transforms-and-clip.md
+      - reuse-png-segments.md
+      - images-seen-once.md
+      - faster-png-encoding.md
+      - smaller-unicode-tables.md
+      - npm-css-reference.md
+      - accurate-warnings.md
+      - clip-background-tiles.md
+      - reuse-scaled-photos.md
+      - faster-image-resizing.md
+      - font-forks.md
+      - webp-alpha-row-scale.md
+      - faster-cold-start.md
+    id: npm:@takumi-rs/wasm
+    updated: true
+  - changelogIds:
+      - clearer-option-errors.md
+      - cli-page-images.md
+      - pdf-page-bleed.md
+      - wasm-data-segments.md
+      - custom-property-writes.md
+      - pdf-single-tree-settling.md
+      - pdf-page-marks.md
+      - css-values-transforms-and-clip.md
+      - smaller-unicode-tables.md
+      - accurate-warnings.md
+      - pdf-css-lengths.md
+      - one-file-films.md
+      - font-forks.md
+      - webp-alpha-row-scale.md
+    id: npm:takumi-pdf
+    updated: true
+  - changelogIds:
+      - clearer-option-errors.md
+      - deprecate-default-styles.md
+      - css-values-transforms-and-clip.md
+      - faster-png-encoding.md
+      - npm-css-reference.md
+      - root-image-response.md
+    id: npm:takumi-js
+    updated: true
+  - changelogIds:
+      - cli-animation.md
+      - jpeg-alpha-over-black.md
+      - cli-page-images.md
+      - custom-property-writes.md
+      - pdf-single-tree-settling.md
+      - css-values-transforms-and-clip.md
+      - faster-png-encoding.md
+      - cli-single-layout.md
+      - cli-css-command.md
+      - npm-css-reference.md
+      - accurate-warnings.md
+      - clip-background-tiles.md
+      - cli-resource-cap-warning.md
+      - cli-short-form-and-urls.md
+      - one-file-films.md
+      - webp-alpha-row-scale.md
+    id: npm:@takumi-rs/cli
+    updated: true
   - id: npm:example-svelte
     updated: false
   - id: npm:example-css-library-integration
     updated: false
-  - id: npm:example-twitter-images
+  - id: npm:waku-ssr
+    updated: false
+  - id: npm:example-tanstack-start
+    updated: false
+  - id: npm:ffplay
+    updated: false
+  - id: npm:ffmpeg-keyframe-animation
     updated: false
   - id: npm:example-nextjs
     updated: false
-  - id: npm:example-e-invoice
-    updated: false
   - id: npm:example-satori-html
     updated: false
-  - id: npm:example-liquid-glass
+  - id: npm:example-e-invoice
     updated: false
   - id: npm:example-cloudflare-workers
     updated: false
-  - id: npm:@takumi-rs/cli
-    updated: true
-  - id: npm:@takumi-rs/cli-win32-x64
-    updated: true
-  - id: npm:@takumi-rs/cli-win32-arm64
+  - id: npm:example-twitter-images
+    updated: false
+  - id: npm:example-generate-invoice
+    updated: false
+  - id: npm:example-liquid-glass
+    updated: false
+  - id: npm:@takumi-rs/cli-darwin-x64
     updated: true
   - id: npm:@takumi-rs/cli-darwin-arm64
     updated: true
-  - id: npm:@takumi-rs/cli-darwin-x64
-    updated: true
-  - id: npm:@takumi-rs/cli-linux-arm64
+  - id: npm:@takumi-rs/cli-win32-x64
     updated: true
   - id: npm:@takumi-rs/cli-linux-x64
     updated: true
-  - changelogIds:
-      - text-box.md
-      - repeated-paragraphs.md
-      - table-row-reuse.md
-      - repeated-shadows.md
-    id: cargo:takumi-core
+  - id: npm:@takumi-rs/cli-win32-arm64
+    updated: true
+  - id: npm:@takumi-rs/cli-linux-arm64
     updated: true
   - changelogIds:
-      - clearer-error-hints.md
+      - cli-animation.md
+      - jpeg-alpha-over-black.md
+      - cli-page-images.md
+      - custom-property-writes.md
+      - pdf-single-tree-settling.md
+      - css-values-transforms-and-clip.md
+      - faster-png-encoding.md
+      - cli-single-layout.md
+      - cli-css-command.md
+      - accurate-warnings.md
+      - clip-background-tiles.md
+      - cli-resource-cap-warning.md
+      - cli-short-form-and-urls.md
+      - one-file-films.md
+      - webp-alpha-row-scale.md
     id: cargo:takumi-cli
     updated: true
   - changelogIds:
-      - text-box.md
+      - cli-page-images.md
+      - faster-png-encoding.md
+      - cli-single-layout.md
+      - one-file-films.md
     id: cargo:takumi-svg
     updated: true
   - changelogIds:
-      - parallel-animation-frames.md
-      - text-box.md
-      - photo-thumbnails.md
-      - repeated-paragraphs.md
-      - table-row-reuse.md
-      - faster-fractional-backgrounds.md
-      - faster-glyphs.md
-      - animation-background.md
-      - gif-changed-region.md
-      - repeated-shadows.md
-    id: cargo:takumi
+      - clearer-option-errors.md
+      - cli-page-images.md
+      - pdf-page-bleed.md
+      - wasm-data-segments.md
+      - custom-property-writes.md
+      - pdf-single-tree-settling.md
+      - pdf-page-marks.md
+      - css-values-transforms-and-clip.md
+      - smaller-unicode-tables.md
+      - accurate-warnings.md
+      - pdf-css-lengths.md
+      - one-file-films.md
+      - font-forks.md
+      - webp-alpha-row-scale.md
+    id: cargo:takumi-pdf
     updated: true
   - changelogIds:
-      - parallel-animation-frames.md
-      - text-box.md
-      - photo-thumbnails.md
-      - faster-fractional-backgrounds.md
-      - faster-glyphs.md
-      - animation-background.md
-      - gif-changed-region.md
-      - repeated-shadows.md
+      - cli-animation.md
+      - reuse-large-buffers.md
+      - faster-lossless-webp.md
+      - pdf-page-bleed.md
+      - custom-property-writes.md
+      - pdf-page-marks.md
+      - css-values-transforms-and-clip.md
+      - reuse-png-segments.md
+      - images-seen-once.md
+      - faster-png-encoding.md
+      - cli-single-layout.md
+      - cli-css-command.md
+      - smaller-unicode-tables.md
+      - accurate-warnings.md
+      - pdf-css-lengths.md
+      - faster-image-resizing.md
+      - one-file-films.md
+      - font-forks.md
+      - webp-alpha-row-scale.md
+      - faster-cold-start.md
+    id: cargo:takumi-core
+    updated: true
+  - changelogIds:
+      - cli-animation.md
+      - jpeg-alpha-over-black.md
+      - one-thread-animation.md
+      - huge-curves.md
+      - cli-page-images.md
+      - reuse-large-buffers.md
+      - faster-lossless-webp.md
+      - reuse-png-segments.md
+      - faster-photo-sampling.md
+      - faster-png-encoding.md
+      - clip-background-tiles.md
+      - reuse-scaled-photos.md
+      - one-file-films.md
+      - font-forks.md
+      - faster-cold-start.md
     id: cargo:takumi-raster
     updated: true
   - changelogIds:
-      - pdf-text-emit-speed.md
-      - text-box.md
-      - first-render.md
-      - pdf-without-fixed.md
-      - repeated-paragraphs.md
-      - table-row-reuse.md
-      - clearer-error-hints.md
-      - font-wasm-size.md
-    id: cargo:takumi-pdf
+      - jpeg-alpha-over-black.md
+      - one-thread-animation.md
+      - huge-curves.md
+      - cli-page-images.md
+      - reuse-large-buffers.md
+      - faster-lossless-webp.md
+      - custom-property-writes.md
+      - css-values-transforms-and-clip.md
+      - reuse-png-segments.md
+      - faster-photo-sampling.md
+      - images-seen-once.md
+      - faster-png-encoding.md
+      - accurate-warnings.md
+      - clip-background-tiles.md
+      - reuse-scaled-photos.md
+      - faster-image-resizing.md
+      - one-file-films.md
+      - font-forks.md
+      - webp-alpha-row-scale.md
+    id: cargo:takumi
     updated: true
 npm:packages:
   - id: npm:takumi-workspace
-  - id: npm:@takumi-rs/image-response
-  - id: npm:takumi-pdf
-  - id: npm:@takumi-rs/bindings-js
   - id: npm:docs
-  - id: npm:@takumi-rs/wasm
-  - id: npm:takumi-js
-  - id: npm:takumi-paint
+  - id: npm:@takumi-rs/image-response
   - id: npm:@takumi-rs/helpers
+  - id: npm:@takumi-rs/bindings-js
+  - id: npm:takumi-paint
   - id: npm:@takumi-rs/core
-  - id: npm:waku-ssr
-  - id: npm:example-generate-invoice
-  - id: npm:ffplay
-  - id: npm:example-tanstack-start
-  - id: npm:ffmpeg-keyframe-animation
+  - id: npm:@takumi-rs/wasm
+  - id: npm:takumi-pdf
+  - id: npm:takumi-js
+  - id: npm:@takumi-rs/cli
   - id: npm:example-svelte
   - id: npm:example-css-library-integration
-  - id: npm:example-twitter-images
+  - id: npm:waku-ssr
+  - id: npm:example-tanstack-start
+  - id: npm:ffplay
+  - id: npm:ffmpeg-keyframe-animation
   - id: npm:example-nextjs
-  - id: npm:example-e-invoice
   - id: npm:example-satori-html
-  - id: npm:example-liquid-glass
+  - id: npm:example-e-invoice
   - id: npm:example-cloudflare-workers
-  - id: npm:@takumi-rs/cli
-  - id: npm:@takumi-rs/cli-win32-x64
-  - id: npm:@takumi-rs/cli-win32-arm64
-  - id: npm:@takumi-rs/cli-darwin-arm64
+  - id: npm:example-twitter-images
+  - id: npm:example-generate-invoice
+  - id: npm:example-liquid-glass
   - id: npm:@takumi-rs/cli-darwin-x64
-  - id: npm:@takumi-rs/cli-linux-arm64
+  - id: npm:@takumi-rs/cli-darwin-arm64
+  - id: npm:@takumi-rs/cli-win32-x64
   - id: npm:@takumi-rs/cli-linux-x64
+  - id: npm:@takumi-rs/cli-win32-arm64
+  - id: npm:@takumi-rs/cli-linux-arm64

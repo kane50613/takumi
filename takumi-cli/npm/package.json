@@ -1,6 +1,6 @@
 {
   "name": "@takumi-rs/cli",
-  "version": "0.4.11",
+  "version": "0.5.0",
   "description": "Renders HTML with CSS, SVG, or a URL to PNG, JPEG, WebP, SVG, and PDF from the command line without a browser.",
   "keywords": [
     "cli",

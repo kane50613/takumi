@@ -1,3 +1,28 @@
+## @takumi-rs/helpers@2.28.0
+
+### `defaultStyles` is deprecated, use a style sheet
+
+The `defaultStyles` option of `jsx` and `fromJsx()` and the exported `defaultStylePresets` still work and go away in v3. Your own CSS wins over the browser defaults of an element, so a rule does the same.
+
+### Migration
+
+An entry replaced all defaults of an element. A rule changes only what it names. In the `base` layer, `tw` classes still win.
+
+```diff
+- await render(<Card />, {
+-   jsx: {
+-     defaultStyles: { ...defaultStylePresets, h1: { ...defaultStylePresets.h1, margin: 0 } },
+-   },
+- });
++ await render(<Card />, { css: "@layer base { h1 { margin: 0 } }" });
+```
+
+In place of `defaultStyles: false`, reset what you need, such as `@layer base { h1, h2, p, ul { margin: 0; padding: 0 } }`.
+
+### Ship generated `CSS.md` support reference in npm packages
+
+`@takumi-rs/core`, `@takumi-rs/wasm`, `takumi-js`, and `@takumi-rs/cli` now ship a compact, generated `CSS.md` that lists every supported CSS property and sums up at-rules, selectors, units, and functions. It is generated from the tables that parse your CSS. Each package's `README.md` and exported style type doc comments (`Declarations`, `StyleRule`, `CssInput`, `NodeMetadata`) link to the reference.
+
 ## @takumi-rs/helpers@2.27.0
 
 ### The first render in a new process starts sooner

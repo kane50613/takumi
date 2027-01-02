@@ -1,3 +1,127 @@
+## takumi-pdf@0.28.0
+
+### Clearer errors and option hints for common mistakes
+
+Calling `render()` with `format: "svg"` now points to `renderSvg()`, calling `renderAnimation()` with two arguments points to the single-object form, and unknown option warnings now hint at `timeMs`, `emoji`, `outline`, `size`, `pdfa`, `authors`, `description`, and `lang`.
+
+```ts
+await render(card, { width: 1200, height: 630, format: "svg" });
+
+// Before
+// Error: InvalidArg, unknown variant `svg`, expected one of `webp`, `png`, `jpeg`, `ico`, `raw`
+
+// After
+// TypeError: render() does not output SVG. Call `renderSvg(element, options)` instead.
+```
+
+### Render paged documents as one image per page
+
+- Render paginated documents as one PNG, JPEG, WebP, or SVG per page with a `%d` (or zero-padded `%03d`) placeholder in `-o`, matching the PDF layout (`@page` rules, margin boxes, `--page`, `--margin`, `--pages`, `--header`, `--footer`, `--background`, `--dpr`, and `--quality`).
+
+  ```sh
+  takumi report.html -o page-%02d.png --dpr 2
+  # writes page-01.png, page-02.png, ...
+  ```
+
+### Add bleed to printed pages
+
+Set `@page { bleed: 3mm }` to print 3 mm beyond each edge. The PDF records the finished size in TrimBox and the extent of the bleed in BleedBox. Page backgrounds paint to the bleed edge.
+
+### Smaller WebAssembly downloads
+
+With gzip, the image module is 4.8 KB smaller and the PDF module is 6.5 KB smaller. With Brotli, they are 3.3 KB and 4.6 KB smaller. The uncompressed files grow by about 18 KB each.
+
+### Large pages with utility classes resolve styles four times as fast
+
+A page whose stylesheet registers many `@property` rules, as Tailwind CSS v4 writes them, no longer copies a custom property whose value stays the same. The style tree of a large page takes 97 ms instead of 388 ms. The output does not change.
+
+### PDFs and page images show animations of headers, footers, and narrow pages at their end
+
+The CLI draws a PDF or a page image when its CSS animations have ended. It now also counts animations in `--header` and `--footer`, and those in `@media` rules for the width between the margins.
+
+### Print crop marks and registration crosses
+
+Use `@page { marks: crop cross }` to draw both sets of marks outside the bleed. Crop marks give the page a 6 pt bleed unless you set a different length.
+
+### Broader CSS values, 2D-equivalent 3D transforms, and `clip: rect()`
+
+Stylesheets written for browsers now parse more standard and prefixed values without warnings.
+
+- `align-self`, `justify-self`, and `place-self` accept `auto`, `align-items` and `align-self` accept `first baseline`, and `justify-content` accepts `left` and `right`.
+- Linear gradients accept side corners in either order (`to right bottom`), and `@charset` parses without a warning.
+- `-webkit-sticky`, `-webkit-calc()`, `-webkit-fill-available`, `-moz-available`, and the `-webkit-` and `-moz-` forms of `min-content`, `max-content`, and `fit-content` work like their standard names.
+- `translate3d()`, `translateZ(0)`, `scale3d()`, three-value `scale`, `rotateZ()`, and `matrix3d()` work whenever they equal a 2D transform without perspective or Z depth, and a zero Z scale hides the box.
+- `clip: rect()` clips absolutely and fixed positioned elements, matching common screen-reader-only hide rules.
+
+```css
+/* Before: ignored, so the absolutely positioned element stayed visible */
+/* After: clips the element to an empty box and hides it */
+.sr-only {
+  position: absolute;
+  clip: rect(0, 0, 0, 0);
+}
+.badge {
+  position: -webkit-sticky;
+  justify-content: right;
+  background-image: linear-gradient(to right bottom, #10b981, #2563eb);
+  transform: translate3d(12px, 0, 0) rotateZ(4deg);
+  scale: 1.1 1.1 1;
+}
+```
+
+### The WebAssembly downloads are smaller
+
+The image module is 4.4 KB smaller after gzip and the PDF module 2.4 KB smaller. Renders take the same time and look the same. Warnings now print invisible Unicode characters as they are.
+
+### Warn about CSS that is not supported without blaming its spelling
+
+A real property that Takumi does not draw yet no longer comes with advice about its spelling.
+
+```css
+.title {
+  writing-mode: vertical-rl;
+}
+/* Before: ignored the property `writing-mode` …, since takumi does not support it. Check its spelling. */
+/* After:  ignored the property `writing-mode` …, since takumi does not support it. */
+```
+
+Values that change nothing stay silent, such as `border-image: none`, `zoom: 1`, `background-attachment: scroll`, and `text-rendering: optimizeLegibility`. So does `scrollbar-color`. A missing generic font such as `sans-serif` is not blamed on the name, and a missing monospaced font has a message of its own.
+
+### Accept CSS lengths for PDF margins, page sizes, and viewports
+
+`margin`, `size`, and `viewport` now accept CSS length strings such as `"2cm"`, `"1cm 2cm"`, `"letter landscape"`, `"210mm 297mm"`, and `{ width: "80mm" }` alongside numbers in CSS px.
+
+```ts
+// Before
+await render(report, { margin: 76, size: { width: 794, height: 1123 } });
+
+// After
+await render(report, { margin: "2cm", size: "210mm 297mm" });
+await render(receipt, { viewport: { width: "80mm" } });
+```
+
+### Sequence multi-scene films in one HTML file with `data-start` and `data-duration`
+
+Elements carrying `data-start` or `data-duration` now live in layout only during their `[start, end)` window and run a local clock starting at `0` when they enter. Scenes chain automatically in document order when `data-start` is omitted, or reference another element's `id` with an optional offset such as `data-start="intro - 0.5"` for overlaps. Styles, fonts, and persistent untimed layers stay in one HTML document across the CLI (`.mp4`, `.webm`, `.mov`, `.gif`, `.apng`, `.webp`, `--sheet`, `--at`), Node (`@takumi-rs/core`), and Rust. Timed elements are not in the WebAssembly build (`@takumi-rs/wasm`) yet.
+
+```html
+<section id="plain" data-duration="3.4">…</section>
+<section id="forest" data-start="plain - 0.6" data-duration="4">…</section>
+<div class="train"></div>
+```
+
+```sh
+takumi climb.html -o climb.mp4
+```
+
+### Hebrew, Hangul and Indic text shapes more correctly
+
+The font parser and the text shaper are up to date with their sources. Hebrew double yod with patah, Hangul jamo, Indic vowel signs and required kerning draw as the font intends, and damaged font files are rejected earlier.
+
+### Large transparent WebP images take less memory
+
+A lossy WebP with transparency takes less memory and time to decode and scale, most of all when its alpha is stored plainly, as encoders usually do. A page with a large one went from 385 ms and 417 MB to 248 ms and 104 MB. Pixels stay the same.
+
 ## takumi-pdf@0.27.0
 
 ### Large tables and text render faster
