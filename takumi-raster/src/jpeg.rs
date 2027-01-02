@@ -8,7 +8,10 @@ use std::{
 
 use takumi_core::cpu::dispatch;
 
-use crate::write::Sink;
+use crate::{
+  mul_div_255,
+  write::{Sink, is_opaque_bytes},
+};
 
 /// Most tokens held before the Huffman tables are settled, 16 MB of them. A larger picture codes
 /// the rest with the tables its first part gave, in constant memory.
@@ -51,7 +54,7 @@ const CHROMA_QUANT: [u8; 64] = [
 /// Eight rows of eight values.
 type Block = [i16; 64];
 
-/// Writes the RGB of `rgba`, rows of `width` pixels, at `quality` from 1 to 100.
+/// Writes `rgba`, rows of `width` pixels blended over black, at `quality` from 1 to 100.
 pub(crate) fn write_jpeg(
   rgba: &[u8],
   (width, height): (u16, u16),
@@ -83,10 +86,32 @@ fn write_holding(
     return Err(io::Error::from(io::ErrorKind::InvalidInput));
   }
 
+  let opaque = is_opaque_bytes(rgba);
+  let mut blended = Vec::new();
+
   for y in (0..picture.height).step_by(8) {
+    let blended_picture;
+    let (source, row_y) = if opaque {
+      (&picture, y)
+    } else {
+      let strip_end = (y + 8).min(picture.height);
+      let strip = &picture.pixels[y * picture.width..strip_end * picture.width];
+
+      if is_opaque_bytes(strip.as_flattened()) {
+        (&picture, y)
+      } else {
+        blend_over_black(strip, &mut blended);
+        blended_picture = Picture {
+          pixels: &blended,
+          width: picture.width,
+          height: strip_end - y,
+        };
+        (&blended_picture, 0)
+      }
+    };
     dispatch(
       #[inline(always)]
-      || coder.read_row(&picture, y, &quant, &mut tokens),
+      || coder.read_row(source, row_y, &quant, &mut tokens),
     );
 
     if scan.is_some() || tokens.list.len() > max_held_tokens {
@@ -109,6 +134,17 @@ fn write_holding(
   scan.write(&mut tokens);
   scan.end();
   destination.write_all(&scan.bytes)
+}
+
+#[cold]
+#[inline(never)]
+fn blend_over_black(strip: &[[u8; 4]], blended: &mut Vec<[u8; 4]>) {
+  blended.clear();
+  blended.extend(
+    strip
+      .iter()
+      .map(|&[r, g, b, a]| [mul_div_255(r, a), mul_div_255(g, a), mul_div_255(b, a), 255]),
+  );
 }
 
 struct Picture<'a> {
@@ -827,5 +863,63 @@ mod tests {
     for held in [0, 500] {
       assert!(pixels(write(held)) == pixels(write(usize::MAX)));
     }
+  }
+
+  #[test]
+  fn translucent_pixels_blend_over_black() {
+    let encode = |rgba: &[u8], size: (u16, u16)| {
+      let mut bytes = Vec::new();
+      write_holding(
+        rgba,
+        size,
+        95,
+        &mut Sink(&mut |part| {
+          bytes.extend_from_slice(part);
+          Ok(())
+        }),
+        usize::MAX,
+      )
+      .unwrap();
+      let Ok(ImageSource::Bitmap(picture)) = ImageSource::from_bytes(&bytes) else {
+        panic!("not a still picture");
+      };
+      picture.data().to_vec()
+    };
+
+    // Transparent colored pixels encode as black, not their straight RGB channels.
+    let transparent: Vec<u8> = [[255, 0, 0, 0], [0, 255, 0, 0]]
+      .into_iter()
+      .cycle()
+      .take(16 * 16)
+      .flatten()
+      .collect();
+    let decoded_transparent = encode(&transparent, (16, 16));
+    assert!(
+      decoded_transparent
+        .as_chunks::<4>()
+        .0
+        .iter()
+        .all(|p| p[0] <= 2 && p[1] <= 2 && p[2] <= 2),
+      "transparent pixels should decode as black"
+    );
+
+    // A block where RGB is identical across all pixels but alpha varies must not collapse into
+    // a solid white block; the 10% alpha half should decode near 26, not 255.
+    let mut split = Vec::with_capacity(16 * 16 * 4);
+    for y in 0..16 {
+      for x in 0..16 {
+        let alpha = if x < 8 { 255 } else { 26 };
+        let _ = y;
+        split.extend_from_slice(&[255, 255, 255, alpha]);
+      }
+    }
+    let decoded_split = encode(&split, (16, 16));
+    let left = decoded_split.as_chunks::<4>().0[4 * 16 + 4];
+    let right = decoded_split.as_chunks::<4>().0[4 * 16 + 12];
+    assert!(left[0] > 240, "opaque half should stay bright: {left:?}");
+    assert!(
+      (16..=36).contains(&right[0]),
+      "10% white over black should decode near 26: {right:?}"
+    );
   }
 }
