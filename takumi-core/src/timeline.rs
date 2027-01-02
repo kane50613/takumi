@@ -796,7 +796,8 @@ mod imp {
 
       for (i, entry) in self.entries.iter_mut().enumerate() {
         let s = 2 * i;
-        if indeg[s] > 0 && outdeg[s] > 0 && entry.dep != NONE {
+        // The order of siblings alone never makes a circle, so only references are cut.
+        if indeg[s] > 0 && outdeg[s] > 0 && entry.start_attr.is_some() && entry.dep != NONE {
           let d = 2 * entry.dep as usize + 1;
           if indeg[d] > 0 && outdeg[d] > 0 {
             entry.dep = NONE;
@@ -1656,6 +1657,41 @@ mod imp {
           (0, Some(2000)),
           (0, Some(2000)),
           (1000, Some(2000)),
+          (0, Some(1000)),
+        ]
+      );
+      assert_eq!(warns.len(), 1, "{warns:?}");
+
+      let (w, warns) = resolve(Node::container([
+        timed(
+          None,
+          Some("0"),
+          None,
+          [
+            timed(Some("a"), Some("0"), None, []),
+            timed(None, Some("c"), Some("1"), []),
+            timed(None, None, Some("1"), []),
+          ],
+        ),
+        timed(
+          None,
+          Some("0"),
+          None,
+          [
+            timed(Some("c"), Some("0"), None, []),
+            timed(None, Some("a"), Some("1"), []),
+          ],
+        ),
+      ]));
+      assert_eq!(
+        w,
+        vec![
+          (0, Some(2000)),
+          (0, Some(2000)),
+          (0, Some(1000)),
+          (1000, Some(2000)),
+          (0, Some(1000)),
+          (0, Some(1000)),
           (0, Some(1000)),
         ]
       );
