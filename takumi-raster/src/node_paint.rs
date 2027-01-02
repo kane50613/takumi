@@ -222,6 +222,23 @@ pub(crate) fn within_shape(
   shape: FillShape,
   paint: impl FnOnce(&mut Canvas) -> Result<()>,
 ) -> Result<()> {
+  let mut paint = Some(paint);
+  within_shape_dyn(canvas, transform, shape, &mut |canvas| {
+    if let Some(paint) = paint.take() {
+      paint(canvas)
+    } else {
+      Ok(())
+    }
+  })
+}
+
+#[cfg_attr(target_arch = "wasm32", optimize(size), inline(never))]
+fn within_shape_dyn(
+  canvas: &mut Canvas,
+  transform: Affine,
+  shape: FillShape,
+  paint: &mut dyn FnMut(&mut Canvas) -> Result<()>,
+) -> Result<()> {
   let clip = ClipNode {
     parent: None,
     transform,

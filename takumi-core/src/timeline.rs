@@ -537,6 +537,12 @@ mod imp {
           self.entries[e.parent as usize].has_own_end = true;
         }
       }
+      for i in 0..n {
+        let prev = self.entries[i].dep;
+        if prev != NONE && !self.entries[prev as usize].has_own_end {
+          self.entries[i].dep = self.entries[prev as usize].dep;
+        }
+      }
       let mut id_first: FxHashMap<&'a str, usize> = FxHashMap::default();
       let mut id_scoped: FxHashMap<u64, usize> = FxHashMap::default();
       for (i, e) in self.entries.iter().enumerate() {
@@ -719,77 +725,55 @@ mod imp {
       queue: &mut Vec<u32>,
     ) {
       let nodes = indeg.len();
-      let mut index = vec![NONE; nodes];
-      let mut low = vec![0_u32; nodes];
-      let mut on_stack = vec![false; nodes];
-      let mut scc = vec![NONE; nodes];
-      let mut tarjan = Vec::new();
-      let mut stack: Vec<(u32, u32)> = Vec::new();
-      let mut next_index = 0_u32;
-      let mut next_scc = 0_u32;
+      let mut outdeg = vec![0_u32; nodes];
+      let mut rhead = vec![NONE; nodes];
+      let mut redges = Vec::new();
 
-      for start in 0..nodes {
-        if indeg[start] == 0 || index[start] != NONE {
+      for u in 0..nodes {
+        if indeg[u] == 0 {
           continue;
         }
-        let start_u = start as u32;
-        index[start] = next_index;
-        low[start] = next_index;
-        next_index += 1;
-        tarjan.push(start_u);
-        on_stack[start] = true;
-        stack.push((start_u, head[start]));
-
-        while let Some(&mut (v, ref mut edge)) = stack.last_mut() {
-          let e = *edge;
-          if e != NONE {
-            let w = edges[e as usize];
-            *edge = edges[e as usize + 1];
-            if indeg[w as usize] == 0
-              || ((v & 1 == 1) && (w & 1 == 0) && self.entries[(w / 2) as usize].dep == NONE)
-            {
-              continue;
-            }
-            if index[w as usize] == NONE {
-              index[w as usize] = next_index;
-              low[w as usize] = next_index;
-              next_index += 1;
-              tarjan.push(w);
-              on_stack[w as usize] = true;
-              stack.push((w, head[w as usize]));
-            } else if on_stack[w as usize] {
-              low[v as usize] = low[v as usize].min(index[w as usize]);
-            }
-          } else {
-            stack.pop();
-            if let Some(&(parent, _)) = stack.last() {
-              low[parent as usize] = low[parent as usize].min(low[v as usize]);
-            }
-            if low[v as usize] == index[v as usize] {
-              let id = next_scc;
-              next_scc += 1;
-              while let Some(w) = tarjan.pop() {
-                on_stack[w as usize] = false;
-                scc[w as usize] = id;
-                if w == v {
-                  break;
-                }
-              }
-            }
+        let mut e = head[u];
+        while e != NONE {
+          let to = edges[e as usize];
+          if indeg[to as usize] > 0 {
+            outdeg[u] += 1;
+            let idx = redges.len() as u32;
+            redges.push(u as u32);
+            redges.push(rhead[to as usize]);
+            rhead[to as usize] = idx;
           }
+          e = edges[e as usize + 1];
+        }
+      }
+
+      for (u, &deg) in outdeg.iter().enumerate() {
+        if indeg[u] > 0 && deg == 0 {
+          queue.push(u as u32);
+        }
+      }
+      while let Some(u) = queue.pop() {
+        let mut e = rhead[u as usize];
+        while e != NONE {
+          let from = redges[e as usize] as usize;
+          outdeg[from] -= 1;
+          if outdeg[from] == 0 {
+            queue.push(from as u32);
+          }
+          e = redges[e as usize + 1];
         }
       }
 
       for (i, entry) in self.entries.iter_mut().enumerate() {
-        let s_node = 2 * i;
-        if indeg[s_node] > 0 && entry.dep != NONE {
-          let d_node = 2 * entry.dep as usize + 1;
-          if scc[d_node] != NONE && scc[d_node] == scc[s_node] {
+        let s = 2 * i;
+        if indeg[s] > 0 && outdeg[s] > 0 && entry.dep != NONE {
+          let d = 2 * entry.dep as usize + 1;
+          if indeg[d] > 0 && outdeg[d] > 0 {
             entry.dep = NONE;
             entry.off = 0;
-            indeg[s_node] -= 1;
-            if indeg[s_node] == 0 {
-              queue.push(s_node as u32);
+            indeg[s] -= 1;
+            if indeg[s] == 0 {
+              queue.push(s as u32);
             }
           }
         }
@@ -1467,6 +1451,56 @@ mod imp {
       assert_eq!(
         w,
         vec![(0, Some(3000)), (0, Some(2000)), (2000, Some(3000))]
+      );
+
+      // Static siblings without an own end are skipped by implicit sequential order,
+      // both when `c` omits `data-start` and when `c` uses `data-start="b"`.
+      for c_start in [None, Some("b")] {
+        let static_before_seq = Node::container([timed(
+          None,
+          Some("0"),
+          None,
+          [
+            timed(Some("a"), Some("0"), None, []),
+            timed(Some("b"), None, Some("2"), []),
+            timed(Some("c"), c_start, Some("1"), []),
+          ],
+        )]);
+        let (w, warns) = resolve(static_before_seq);
+        assert!(warns.is_empty(), "c_start={c_start:?}: {warns:?}");
+        assert_eq!(
+          w,
+          vec![
+            (0, Some(3000)),
+            (0, Some(3000)),
+            (0, Some(2000)),
+            (2000, Some(3000)),
+          ],
+          "c_start={c_start:?}"
+        );
+      }
+
+      // A static sibling between two timed children is also skipped by implicit order.
+      let static_between = Node::container([timed(
+        None,
+        Some("0"),
+        None,
+        [
+          timed(Some("b"), None, Some("2"), []),
+          timed(Some("bg"), Some("0"), None, []),
+          timed(Some("c"), None, Some("1"), []),
+        ],
+      )]);
+      let (w, warns) = resolve(static_between);
+      assert!(warns.is_empty(), "{warns:?}");
+      assert_eq!(
+        w,
+        vec![
+          (0, Some(3000)),
+          (0, Some(2000)),
+          (0, Some(3000)),
+          (2000, Some(3000)),
+        ]
       );
 
       // Sibling inside an inferred parent referencing a static sibling's inherited end is a cycle.
