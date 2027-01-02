@@ -77,6 +77,8 @@ mod text_stroke;
 mod text_transform;
 mod text_wrap;
 mod transform;
+#[cfg(feature = "animation")]
+mod transition;
 mod unicode_bidi;
 mod vertical_align;
 mod visibility;
@@ -165,6 +167,10 @@ pub use text_stroke::*;
 pub use text_transform::*;
 pub use text_wrap::*;
 pub use transform::*;
+#[cfg(feature = "animation")]
+pub use transition::{TransitionBehavior, TransitionProperty, Transitions};
+#[cfg(feature = "animation")]
+pub(crate) use transition::{TransitionBehaviors, TransitionProperties};
 pub use unicode_bidi::*;
 pub use vertical_align::*;
 pub use visibility::*;

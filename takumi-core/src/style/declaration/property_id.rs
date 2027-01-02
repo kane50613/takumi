@@ -281,9 +281,15 @@ pub(in crate::style) fn is_inert_property(name: &str) -> bool {
   let name = name.to_ascii_lowercase();
 
   // `scroll-` leaves out `scrollbar-gutter` and `scrollbar-width`, which change the layout.
-  ["transition", "scroll-", "overscroll-behavior"]
+  #[cfg(not(feature = "animation"))]
+  let matches_prefix = ["transition", "scroll-", "overscroll-behavior"]
     .iter()
-    .any(|prefix| name.starts_with(prefix))
+    .any(|prefix| name.starts_with(prefix));
+  #[cfg(feature = "animation")]
+  let matches_prefix = ["scroll-", "overscroll-behavior"]
+    .iter()
+    .any(|prefix| name.starts_with(prefix));
+  matches_prefix
     || matches!(
       name.as_str(),
       "cursor"

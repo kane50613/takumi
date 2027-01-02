@@ -666,6 +666,23 @@ pub(crate) enum ListInterpolationStrategy {
   PadToLongestWithNeutral,
 }
 
+#[cfg(feature = "animation")]
+impl<T: ComputedValue> ComputedValue for Box<T> {
+  const IS_DISCRETE: bool = T::IS_DISCRETE;
+
+  fn make_computed(&mut self, sizing: &SizingContext) {
+    (**self).make_computed(sizing);
+  }
+
+  fn list_bytes(&self, held: &mut Holds) -> usize {
+    (**self).list_bytes(held)
+  }
+
+  fn between(from: &Self, to: &Self, at: &InterpolationContext<'_>) -> Self {
+    Box::new(at.between(&**from, &**to))
+  }
+}
+
 impl<T: ComputedValue> ComputedValue for Option<T> {
   const IS_DISCRETE: bool = T::IS_DISCRETE;
 

@@ -140,6 +140,9 @@ pub(crate) struct StyleRule {
   pub(crate) scope: Option<Arc<Scope>>,
   /// The queries of the `@container` rules it is in, which must all hold.
   pub(crate) container_queries: Vec<Arc<ContainerQuery>>,
+  /// Whether this rule was declared inside `@starting-style`.
+  #[cfg(feature = "animation")]
+  pub(crate) starting_style: bool,
 }
 
 impl StyleRule {

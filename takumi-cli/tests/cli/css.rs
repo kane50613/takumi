@@ -90,10 +90,17 @@ fn css_unsupported_property_suggests_nearest_and_flags_inert() {
   assert!(blur.contains("not supported"), "{blur}");
   assert!(blur.contains("backdrop-filter"), "{blur}");
 
+  let (ok, scroll, stderr) = takumi_css(&["scroll-behavior"]);
+  assert!(ok, "{stderr}");
+  assert!(scroll.contains("ignored silently"), "{scroll}");
+
   let (ok, trans, stderr) = takumi_css(&["transition"]);
   assert!(ok, "{stderr}");
-  assert!(trans.contains("ignored silently"), "{trans}");
-  assert!(trans.contains("@keyframes"), "{trans}");
+  assert!(trans.contains("@starting-style"), "{trans}");
+
+  let (ok, starting, stderr) = takumi_css(&["@starting-style"]);
+  assert!(ok, "{stderr}");
+  assert!(starting.contains("supported"), "{starting}");
 }
 
 #[test]

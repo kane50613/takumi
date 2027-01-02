@@ -4,7 +4,7 @@ searchTitle: CSS animation to GIF, WebP, APNG, or video
 description: Render CSS keyframes as an animated image, a single frame, a contact sheet, or video.
 ---
 
-Write CSS `@keyframes` in a `<style>` tag, then render with the [CLI](/docs/cli/images) or call `renderAnimation()` in JavaScript. CSS `transition` declarations are ignored without warnings. To animate between two styles, put them in `from` and `to` keyframes.
+Write CSS `@keyframes` or `@starting-style` entry transitions in a `<style>` tag, then render with the [CLI](/docs/cli/images) or call `renderAnimation()` in JavaScript.
 
 Install with `npm i takumi-js react`, then run this file with `bun animation.tsx`.
 
@@ -83,7 +83,7 @@ Split one HTML document into timed scenes with `data-start` and `data-duration` 
 - `data-duration` sets a scene's length in seconds (`"3"`, `"0.5"`, `"3s"`, or `"500ms"`). When you leave it out, the element lasts as long as its own CSS animations (finite animations govern, falling back to one cycle of the longest infinite loop) or the latest end of its timed children. A static element with only `data-start` stays visible until its timed parent or the film ends.
 - `data-start` accepts a time in seconds, another timed element's `id` (`"plain"` starts when `plain` ends), or an `id` with an offset (`"plain - 0.6"`, `"plain + 1"`). When you leave it out, the element starts when the preceding timed sibling under the same parent ends, or at `0` for the first.
 - A timed element exists in layout only during its half-open window `[start, end)`. Sequential scenes need no `position: absolute`. Overlapping scenes (`data-start="plain - 0.6"`) share the stage during the overlap, so place overlapping scenes in the same frame with `position: absolute; inset: 0` or `display: grid` with `grid-area: 1 / 1`.
-- Inside a timed element, CSS animations, animated images, inline SVGs, and nested timed children count from `0` at that element's start. Nested timed children are clipped to their parent's window.
+- Inside a timed element, CSS animations, `@starting-style` entry transitions, animated images, inline SVGs, and nested timed children count from `0` at that element's start. Nested timed children are clipped to their parent's window.
 - Elements without `data-start` or `data-duration` (such as `.train` above) stay active for the whole film or their enclosing timed parent. Timed elements work in the CLI (`takumi climb.html -o climb.mp4`, `--sheet`, `--at`, `.gif`, `.apng`, `.webp`), in Node (`@takumi-rs/core`), and in Rust. They are not included in the WebAssembly build (`@takumi-rs/wasm`) yet.
 
 ## An animated image with `renderAnimation()`
@@ -190,3 +190,27 @@ const frame = await render(<div tw="w-10 h-10 bg-red-500 animate-[move_1s]" />, 
 ```
 
 `offset` is `"from"`, `"to"`, or a percentage such as `"50%"`. The `keyframes` render option is deprecated and goes away in v3.
+
+## Entry transitions with `@starting-style` [#starting-style]
+
+Nothing happens after load in a render without scripts, so `@starting-style` is the only trigger for CSS `transition` declarations. Pseudo-classes such as `:hover` and script-driven DOM changes never occur, so a `transition` without `@starting-style` stays static. In [multi-scene films](#multi-scene-films), each timed element starts its entry transition on its own local clock when it enters.
+
+```css
+.card {
+  opacity: 1;
+  transform: translateY(0);
+  clip-path: inset(0 0 0 0 round 16px);
+  transition:
+    opacity 300ms ease-out,
+    transform 300ms ease-out,
+    clip-path 300ms ease-out;
+
+  @starting-style {
+    opacity: 0;
+    transform: translateY(24px);
+    clip-path: inset(0 40px 0 40px round 16px);
+  }
+}
+```
+
+Use `transition-behavior: allow-discrete` to transition discrete properties. `display` holds its visible value for the whole transition between `none` and another value, while other discrete properties flip at 50%. Both `@starting-style` transitions and `@keyframes` interpolate `clip-path: inset()` offsets and corner radii. In `clip-path`, `circle()`, `ellipse()`, `polygon()`, and `path()` still jump instead of interpolating, and `auto` sizes do not interpolate.

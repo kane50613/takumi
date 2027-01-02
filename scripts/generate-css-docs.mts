@@ -192,7 +192,7 @@ function renderCompactCssMd(cat: CssCatalog): string {
     `- Selectors: basic & :is() :where() :not() :has() :nth-child(An+B of S) :lang() :dir() :scope ::before ::after; attrs (${formStates}). No match: :hover :focus :active :visited ::first-line ::first-letter ::placeholder ::marker ::selection.`,
     `- Units: ${allUnits.join(" ")} (+sv*/lv*/dv*).`,
     `- Functions: math (${mathFns.join(" ")}), color (${colorFns.join(" ")}), gradients, attr() (content only); see filter/transform below. No env().`,
-    "- No: backdrop-blur (backdrop-filter: blur()), text-stroke (-webkit-text-stroke), writing-mode (horizontal-tb), columns/column-count (grid/flex), transition* (silent; use @keyframes+animation).",
+    "- No: backdrop-blur (backdrop-filter: blur()), text-stroke (-webkit-text-stroke), writing-mode (horizontal-tb), columns/column-count (grid/flex).",
     "",
   ];
 
@@ -335,7 +335,7 @@ function renderDocsMdx(cat: CssCatalog): string {
     "- Write kebab-case in CSS stylesheets or camelCase in JSX `style` objects (`boxShadow`). Standard vendor prefixes are stripped automatically.",
     "- `box-sizing` defaults to `border-box` here rather than `content-box`, and layout is `horizontal-tb` only.",
     "- Unsupported properties and unparseable values are skipped while the rest of the rule still applies. Unsupported at-rules are skipped along with their contents.",
-    "- Unsupported properties typically warn. Vendor-prefixed properties and properties with no effect in a static render (such as `transition`, `cursor`, and `scroll-behavior`) are skipped quietly, as is a bad value when a valid fallback appears in the same rule. Use [`onWarning`](/docs/reference/render#collect-warnings) to collect warnings, or inspect `ignoredDeclarations` in [a paint tree](/docs/paint) or [`takumi paint`](/docs/cli/paint#write-json).",
+    "- Unsupported properties typically warn. Vendor-prefixed properties and properties with no effect in a static render (such as `cursor`, `pointer-events`, and `scroll-behavior`) are skipped quietly, as is a bad value when a valid fallback appears in the same rule. Use [`onWarning`](/docs/reference/render#collect-warnings) to collect warnings, or inspect `ignoredDeclarations` in [a paint tree](/docs/paint) or [`takumi paint`](/docs/cli/paint#write-json).",
     "",
     "## At-rules",
     "",

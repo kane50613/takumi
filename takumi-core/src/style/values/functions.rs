@@ -4,7 +4,7 @@ macro_rules! css_functions {
   (
     $(#[$attr:meta])*
     pub enum $name:ident {
-      $($(#[$doc:meta])* $variant:ident($ty:ty) => $css:literal, $parse:expr $(, $neutral:expr)?;)+
+      $($(#[$doc:meta])* $variant:ident($ty:ty) => $css:literal, $parse:expr $(, $(@cfg($anim_cfg:meta))? $neutral:expr)?;)+
       ;
       url => $url:expr, $invalid:expr;
       $($(#[$extra_doc:meta])* $extra:ident($extra_ty:ty) $(if $condition:meta)?,)+
@@ -71,12 +71,34 @@ macro_rules! css_functions {
           $($(#[cfg($condition)])? Self::$extra(value) => value.list_bytes(held),)+
         }
       }
-      $crate::style::css_functions!(@animate $($($variant => $neutral,)?)+);
+      $crate::style::css_functions!(@animate $($($(@cfg($anim_cfg))? $variant => $neutral,)?)+);
     }
   };
   (@animate) => {};
+  (@animate @cfg($anim_cfg:meta) $variant:ident => $neutral:expr,) => {
+    #[cfg($anim_cfg)]
+    const LIST_INTERPOLATION: ListInterpolationStrategy =
+      ListInterpolationStrategy::PadToLongestWithNeutral;
+    #[cfg($anim_cfg)]
+    fn neutral_value_like(other: &Self) -> Option<Self> {
+      match other {
+        Self::$variant(value) => ($neutral)(value).map(Self::$variant),
+        _ => None,
+      }
+    }
+    #[cfg($anim_cfg)]
+    const IS_DISCRETE: bool = false;
+    #[cfg($anim_cfg)]
+    fn between(from: &Self, to: &Self, at: &InterpolationContext<'_>) -> Self {
+      match (from, to) {
+        (Self::$variant(a), Self::$variant(b)) => Self::$variant(at.between(a, b)),
+        _ => discrete(from, to, at.progress),
+      }
+    }
+  };
   (@animate $($variant:ident => $neutral:expr,)+) => {
-    const LIST_INTERPOLATION: ListInterpolationStrategy = ListInterpolationStrategy::PadToLongestWithNeutral;
+    const LIST_INTERPOLATION: ListInterpolationStrategy =
+      ListInterpolationStrategy::PadToLongestWithNeutral;
     fn neutral_value_like(other: &Self) -> Option<Self> {
       match other {
         $(Self::$variant(value) => ($neutral)(value).map(Self::$variant),)+

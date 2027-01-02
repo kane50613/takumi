@@ -47,6 +47,16 @@ pub(super) fn registered_custom_property_parent_style<'a>(
   Cow::Owned(adjusted_parent)
 }
 
+#[cfg(feature = "animation")]
+struct StartingStyleContext<'a> {
+  layers: &'a NodeStyleLayers,
+  directions: &'a [Option<StyleDeclaration>; 4],
+  matched: MatchedDeclarationsView<'a>,
+  inherited_parent: &'a ComputedStyle,
+  sizing: &'a SizingContext,
+  is_document_root: bool,
+}
+
 impl BoxStyle {
   /// The fallback list of `style`'s font at `font_size`, shared across the render.
   pub(crate) fn fallback_list(
@@ -75,11 +85,59 @@ impl BoxStyle {
       .font_metrics()
   }
 
+  #[inline(always)]
+  fn resolve_line_height(style: &mut ComputedStyle, sizing: &SizingContext) {
+    if let LineHeight::Length(length) = &style.inherited_data.line_height
+      && !matches!(length, Length::Px(_))
+    {
+      style.inherited_data_mut().line_height =
+        LineHeight::Length(Length::Px(sizing.to_css(sizing.line_height)));
+    }
+  }
+
+  #[cfg(feature = "animation")]
+  #[inline(never)]
+  fn resolve_starting_style_transitions<'a>(
+    &self,
+    style: &mut ComputedStyle,
+    ctx: StartingStyleContext<'a>,
+  ) -> crate::style::TransitionSpan {
+    if !crate::style::has_active_transition_spec(style, ctx.sizing) {
+      return Default::default();
+    }
+    let starting_mask =
+      crate::style::collect_starting_mask(ctx.matched, ctx.layers.inline.as_deref());
+    if starting_mask.is_empty() {
+      return Default::default();
+    }
+    let before_decls = Self::match_result(ctx.layers, ctx.directions, ctx.matched, true);
+    let (mut before, before_set) =
+      before_decls.cascade(ctx.inherited_parent, ctx.is_document_root, None);
+    let before_sizing = self.child_sizing(&before, self.cascade_sizing(), ctx.is_document_root);
+    Self::resolve_line_height(&mut before, &before_sizing);
+    before.make_computed(&before_sizing, &before_set);
+    self
+      .resources
+      .charge_style_lists(&before, ctx.inherited_parent);
+    let current_color = style.inherited_data.color.resolve(self.current_color());
+    crate::style::apply_starting_transitions(
+      style,
+      &before,
+      &starting_mask,
+      ctx.sizing,
+      current_color,
+      &self.timed_window,
+      &self.resources,
+    )
+  }
+
   /// What applies to a child with `layers` that matched `matched`, in cascade order.
+  #[cfg_attr(feature = "animation", inline(never))]
   fn match_result<'a>(
     layers: &'a NodeStyleLayers,
     directions: &'a [Option<StyleDeclaration>; 4],
     matched: MatchedDeclarationsView<'a>,
+    #[cfg(feature = "animation")] include_starting_style: bool,
   ) -> MatchResult<'a> {
     // A matched rule keeps one identity across its normal and important blocks, after the
     // identities of the blocks that are no stylesheet's rule.
@@ -121,6 +179,10 @@ impl BoxStyle {
       (CascadeOrigin::AuthorImportant, true),
     ] {
       for matched in matched.blocks(important) {
+        #[cfg(feature = "animation")]
+        if !include_starting_style && matched.starting_style {
+          continue;
+        }
         result.extend_block(
           matched.block,
           source(
@@ -247,9 +309,14 @@ impl BoxStyle {
       self.resolve_uncached_child_style(&layers, matched, is_document_root);
     let resolved = Rc::new(resolved);
 
-    // A style an animation or a query container decided holds for this box alone.
+    // A style an animation, starting-style transition, or query container decided holds for this box alone.
+    #[cfg(feature = "animation")]
+    let has_starting = matched.has_starting_style();
+    #[cfg(not(feature = "animation"))]
+    let has_starting = false;
     if let (Some(cache), Some(key)) = (&mut cache, key)
       && resolved.style.misc1_data.animation_name.is_empty()
+      && !has_starting
       && !resolved.cascade_sizing().container_read.get()
     {
       cache.insert(
@@ -286,7 +353,13 @@ impl BoxStyle {
     let parent_read = self.cascade_sizing().container_read.take();
 
     let directions = layers.direction.declarations();
-    let declarations = Self::match_result(layers, &directions, matched);
+    let declarations = Self::match_result(
+      layers,
+      &directions,
+      matched,
+      #[cfg(feature = "animation")]
+      false,
+    );
     let inherited_parent = self.inherited_style();
     let (mut base, set) = declarations.cascade(&inherited_parent, is_document_root, None);
     let animations = declarations.may_animate().then(|| {
@@ -318,17 +391,28 @@ impl BoxStyle {
 
     // `sizing` makes the element's own line height the `lh` basis, against which its specified
     // line height would resolve again.
-    if let LineHeight::Length(length) = &style.inherited_data.line_height
-      && !matches!(length, Length::Px(_))
-    {
-      style.inherited_data_mut().line_height =
-        LineHeight::Length(Length::Px(sizing.to_css(sizing.line_height)));
-    }
+    Self::resolve_line_height(&mut style, &sizing);
     style.make_computed(&sizing, &set);
-    self.resources.charge_style_lists(&style, &inherited_parent);
     if self.cascade_sizing().container_read.replace(parent_read) {
       sizing.container_read.set(true);
     }
+    #[cfg(feature = "animation")]
+    let transition_span = if matched.has_starting_style() {
+      self.resolve_starting_style_transitions(
+        &mut style,
+        StartingStyleContext {
+          layers,
+          directions: &directions,
+          matched,
+          inherited_parent: &inherited_parent,
+          sizing: &sizing,
+          is_document_root,
+        },
+      )
+    } else {
+      Default::default()
+    };
+    self.resources.charge_style_lists(&style, &inherited_parent);
     let current_color = style.inherited_data.color.resolve(self.current_color());
 
     // Blink's `Color::ApplyValue`: `currentColor` in a colour function of `color` is the parent's
@@ -340,6 +424,10 @@ impl BoxStyle {
       });
     }
     let resolved = ResolvedStyle::new(self, style, sizing, current_color);
+    #[cfg(all(feature = "animation", feature = "timeline"))]
+    let resolved = resolved.with_transition_span(transition_span);
+    #[cfg(all(feature = "animation", not(feature = "timeline")))]
+    let () = transition_span;
 
     (resolved, declarations.inherits_explicitly())
   }

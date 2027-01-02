@@ -416,10 +416,22 @@ const AT_RULES: &[AtRuleEntry] = &[
   },
   AtRuleEntry {
     name: "@starting-style",
-    supported: false,
-    summary: "Not supported",
-    note: Some("Dropped when parsed. Use @keyframes and animation for animated entry."),
-    example: None,
+    supported: cfg!(feature = "animation"),
+    summary: if cfg!(feature = "animation") {
+      "Entry values for CSS transitions on initial render (top-level or nested)"
+    } else {
+      "Not supported"
+    },
+    note: Some(if cfg!(feature = "animation") {
+      "Nothing happens after load in a render without scripts, so @starting-style is the only trigger for CSS transitions."
+    } else {
+      "Dropped when parsed without the animation feature."
+    }),
+    example: if cfg!(feature = "animation") {
+      Some("@starting-style { .card { opacity: 0; } }")
+    } else {
+      None
+    },
   },
   AtRuleEntry {
     name: "@namespace",
@@ -496,26 +508,31 @@ const UNSUPPORTED_PROPERTIES: &[UnsupportedHint] = &[
     nearest: "transform (2D + 2D-equivalent 3D)",
     note: "Out-of-plane 3D rotations are not supported. 2D-equivalent translate3d(x, y, 0), translateZ(0), scale3d(), rotateZ(), and 2D-equivalent matrix3d() work.",
   },
+  #[cfg(not(feature = "animation"))]
   UnsupportedHint {
     name: "transition",
     nearest: "@keyframes + animation",
     note: "Ignored silently (no warning). Use @keyframes and animation for animated images or video.",
   },
+  #[cfg(not(feature = "animation"))]
   UnsupportedHint {
     name: "transition-property",
     nearest: "@keyframes + animation",
     note: "Ignored silently (no warning). Use @keyframes and animation for animated output.",
   },
+  #[cfg(not(feature = "animation"))]
   UnsupportedHint {
     name: "transition-duration",
     nearest: "animation-duration",
     note: "Ignored silently (no warning). Use @keyframes and animation for animated output.",
   },
+  #[cfg(not(feature = "animation"))]
   UnsupportedHint {
     name: "transition-timing-function",
     nearest: "animation-timing-function",
     note: "Ignored silently (no warning). Use @keyframes and animation for animated output.",
   },
+  #[cfg(not(feature = "animation"))]
   UnsupportedHint {
     name: "transition-delay",
     nearest: "animation-delay",
@@ -1144,7 +1161,7 @@ fn classify_group(id: PropertyId, name: &str) -> CssGroupId {
     return CssGroupId::Flexbox;
   }
 
-  if name.starts_with("animation") {
+  if name.starts_with("animation") || name.starts_with("transition") {
     return CssGroupId::Animation;
   }
 
@@ -1740,13 +1757,20 @@ mod tests {
       CssQueryResult::Unsupported { nearest: Some(ref n), .. } if n.contains("backdrop-filter")
     ));
     assert!(matches!(
-      lookup(&cat, "transition"),
-      CssQueryResult::Unsupported {
-        inert: true,
-        nearest: Some(_),
-        ..
-      }
+      lookup(&cat, "scroll-behavior"),
+      CssQueryResult::Unsupported { inert: true, .. }
     ));
+    #[cfg(feature = "animation")]
+    {
+      assert!(matches!(
+        lookup(&cat, "transition"),
+        CssQueryResult::Property { property, .. } if property.name == "transition"
+      ));
+      assert!(matches!(
+        lookup(&cat, "@starting-style"),
+        CssQueryResult::AtRules { rules, .. } if rules.len() == 1 && rules[0].supported
+      ));
+    }
     assert!(matches!(
       lookup(&cat, "@page"),
       CssQueryResult::AtRules { rules, .. } if rules.len() == 1 && rules[0].supported

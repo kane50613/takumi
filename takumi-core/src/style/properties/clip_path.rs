@@ -2,6 +2,8 @@ use std::fmt;
 
 use cssparser::{Parser, Token, match_ignore_ascii_case, serialize_string};
 
+#[cfg(feature = "animation")]
+use crate::style::ListInterpolationStrategy;
 use crate::{
   geometry::{Point, Size},
   path_data::PathData,
@@ -73,7 +75,34 @@ pub struct InsetShape {
   pub border_radius: Option<Sides<Length>>,
 }
 
+#[cfg(not(feature = "animation"))]
 impl_computed_fields!(InsetShape => inset, border_radius);
+
+#[cfg(feature = "animation")]
+impl ComputedValue for InsetShape {
+  const IS_DISCRETE: bool = false;
+
+  fn make_computed(&mut self, sizing: &SizingContext) {
+    self.inset.make_computed(sizing);
+    self.border_radius.make_computed(sizing);
+  }
+
+  fn list_bytes(&self, held: &mut Holds) -> usize {
+    self.inset.list_bytes(held) + self.border_radius.list_bytes(held)
+  }
+
+  fn between(from: &Self, to: &Self, at: &InterpolationContext<'_>) -> Self {
+    let zero = Sides::zero();
+    let mut border_radius = at.optional(&from.border_radius, &to.border_radius, &zero, &zero);
+    if let Some(radius) = border_radius.as_mut() {
+      radius.clamp_interpolated();
+    }
+    Self {
+      inset: at.between(&from.inset, &to.inset),
+      border_radius,
+    }
+  }
+}
 
 /// Represents a circle() shape.
 #[derive(Debug, Clone, PartialEq)]
@@ -243,7 +272,7 @@ crate::style::css_functions! {
   #[non_exhaustive]
   pub enum BasicShape {
     /// inset() function
-    Inset(Box<InsetShape>) => "inset", parse_inset;
+    Inset(Box<InsetShape>) => "inset", parse_inset, @cfg(feature = "animation") |_| None;
     /// circle() function
     Circle(Box<CircleShape>) => "circle", parse_circle;
     /// ellipse() function
@@ -464,6 +493,11 @@ mod tests {
 
   use super::*;
   use crate::style::FromCssStr;
+  #[cfg(feature = "animation")]
+  use crate::{
+    style::{AbsoluteColor, SizingContext},
+    viewport::Viewport,
+  };
 
   #[test]
   fn test_parse_inset_simple() {
@@ -756,5 +790,24 @@ mod tests {
     assert_eq!(interp(&from_auto, &to, 0.5), to);
     assert_eq!(interp(&Clip::Auto, &from, 0.25), Clip::Auto);
     assert_eq!(interp(&Clip::Auto, &from, 0.5), from);
+  }
+
+  #[cfg(feature = "animation")]
+  #[test]
+  fn inset_interpolates_sides_and_border_radius() {
+    let sizing = SizingContext::for_media(Viewport::new((100, 100)));
+    let from = BasicShape::from_css_str("inset(0% 0% 0% 100%)").unwrap();
+    let to = BasicShape::from_css_str("inset(0% 0% 0% 0% round 20px)").unwrap();
+    let mid = BasicShape::interpolated(&from, &to, 0.5, &sizing, AbsoluteColor::BLACK);
+    assert_eq!(
+      mid.to_css_string(),
+      "inset(0% 0% 0% 50% round 10px 10px 10px 10px)"
+    );
+
+    let overshoot = BasicShape::interpolated(&from, &to, -0.5, &sizing, AbsoluteColor::BLACK);
+    assert_eq!(
+      overshoot.to_css_string(),
+      "inset(0% 0% 0% 150% round 0px 0px 0px 0px)"
+    );
   }
 }
