@@ -191,13 +191,8 @@ impl Replay {
     quality: Option<Quality>,
     options: &AnimatedWebpOptions,
   ) -> Result<()> {
-    #[cfg(feature = "rayon")]
-    let frames = batch.par_iter();
-    #[cfg(not(feature = "rayon"))]
-    let frames = batch.iter();
-    let encoded = frames
-      .enumerate()
-      .map(|(index, frame)| {
+    let encode_run =
+      |index: usize, frame: &FrameRun<F>| -> Result<(Vec<u8>, FramePlacement, Vec<usize>)> {
         let before = if index == 0 {
           previous.as_ref().map(|f| &f.borrow().image)
         } else {
@@ -228,15 +223,12 @@ impl Replay {
           placement.preserve_unchanged(before, &mut source);
           if !placement.blend && !source.is_opaque() {
             let stride = before.width() as usize;
-            restore = source
-              .pixels()
-              .iter()
-              .enumerate()
-              .filter_map(|(i, pixel)| {
-                let at = placement.offset(i, stride);
-                pixels_visibly_equal(&before.pixels()[at], pixel).then_some(i)
-              })
-              .collect();
+            for (i, pixel) in source.pixels().iter().enumerate() {
+              let at = placement.offset(i, stride);
+              if pixels_visibly_equal(&before.pixels()[at], pixel) {
+                restore.push(i);
+              }
+            }
           }
         }
         let data = if restore.is_empty() {
@@ -245,8 +237,22 @@ impl Replay {
           source.into_owned().into_raw()
         };
         Ok((data, placement, restore))
-      })
+      };
+
+    #[cfg(feature = "rayon")]
+    let encoded = batch
+      .par_iter()
+      .enumerate()
+      .map(|(index, frame)| encode_run(index, frame))
       .collect::<Result<Vec<_>>>()?;
+    #[cfg(not(feature = "rayon"))]
+    let encoded = {
+      let mut encoded = Vec::with_capacity(batch.len());
+      for (index, frame) in batch.iter().enumerate() {
+        encoded.push(encode_run(index, frame)?);
+      }
+      encoded
+    };
     let stride = batch[0].frame.borrow().image.width() as usize;
     for ((mut data, placement, restore), frame) in encoded.into_iter().zip(batch.iter()) {
       if !restore.is_empty() {

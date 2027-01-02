@@ -1,6 +1,6 @@
 //! Finds earlier pixels that repeat.
 
-use std::{iter, ops::Range};
+use std::ops::Range;
 
 use super::{
   Pixel,
@@ -18,6 +18,7 @@ pub(super) struct Matches {
   /// Mask for `earlier` ring buffer when power-of-two, or `usize::MAX` for direct indexing.
   earlier_mask: usize,
   /// Global index of `earlier[0]` when not ring-buffered.
+  #[cfg(not(target_arch = "wasm32"))]
   base: usize,
   /// The distance of a copy that reached the format's length limit.
   continuation: usize,
@@ -45,6 +46,14 @@ impl Matches {
   }
 
   pub(super) fn new_in(length: usize, base: usize, max_keys: usize) -> Self {
+    #[cfg(target_arch = "wasm32")]
+    let _ = base;
+    #[cfg(target_arch = "wasm32")]
+    let (earlier_len, earlier_mask) = {
+      let len = length.max(1).next_power_of_two().min(Self::MAX_EARLIER);
+      (len, len - 1)
+    };
+    #[cfg(not(target_arch = "wasm32"))]
     let (earlier_len, earlier_mask) = if length > Self::MAX_EARLIER {
       (Self::MAX_EARLIER, Self::MAX_EARLIER - 1)
     } else {
@@ -54,6 +63,7 @@ impl Matches {
       newest: vec![0; length.next_power_of_two().min(max_keys)],
       earlier: vec![0; earlier_len],
       earlier_mask,
+      #[cfg(not(target_arch = "wasm32"))]
       base,
       continuation: 0,
       run: 0..0,
@@ -155,7 +165,7 @@ impl Matches {
 
   /// Only positions with a complete prefix participate in either lookup or insertion. Inside a run
   /// the prefix says nothing, but the pixels left in it say where the next change comes.
-  #[inline]
+  #[inline(always)]
   pub(super) fn key(&mut self, pixels: &[Pixel], at: usize) -> Option<usize> {
     let &[first, second, third] = pixels[at..].first_chunk::<{ Self::PREFIX }>()?;
     let hash = if first == second && first == third {
@@ -175,8 +185,11 @@ impl Matches {
     Some((hash >> 16) as usize & (self.newest.len() - 1))
   }
 
-  #[inline]
+  #[inline(always)]
   pub(super) fn insert(&mut self, key: usize, at: usize) {
+    #[cfg(target_arch = "wasm32")]
+    let slot = at & self.earlier_mask;
+    #[cfg(not(target_arch = "wasm32"))]
     let slot = if self.earlier_mask == usize::MAX {
       at - self.base
     } else {
@@ -186,46 +199,9 @@ impl Matches {
     self.newest[key] = at as u32 + 1;
   }
 
-  /// The distances worth comparing, the neighbors first.
-  #[inline(always)]
-  pub(super) fn offsets(
-    &self,
-    at: usize,
-    width: usize,
-    key: Option<usize>,
-  ) -> impl Iterator<Item = usize> {
-    let mut next = key.map_or(0, |key| self.newest[key]) as usize;
-    let base = self.base;
-    let mask = self.earlier_mask;
-
-    [width, 1, self.continuation, width + 1, width - 1]
-      .into_iter()
-      .chain(
-        iter::from_fn(move || {
-          let previous = next.checked_sub(1)?;
-          if mask == usize::MAX {
-            next = self.earlier[previous - base] as usize;
-          } else {
-            if previous >= at {
-              return None;
-            }
-            if at - previous >= Self::MAX_EARLIER {
-              next = 0;
-            } else {
-              next = self.earlier[previous & mask] as usize;
-              if next > previous {
-                next = 0;
-              }
-            }
-          }
-          Some(at - previous)
-        })
-        .take(Self::DEPTH),
-      )
-  }
-
   /// Finds the longest copy, preferring a neighbor on ties.
   #[optimize(speed)]
+  #[cfg_attr(target_arch = "wasm32", inline(never))]
   pub(super) fn longest_in(
     &self,
     pixels: &[Pixel],
@@ -240,33 +216,72 @@ impl Matches {
     let mut distance = 0;
     let limit = (pixels.len() - at).min(MAX_RUN);
 
-    #[cfg(feature = "rayon")]
-    let mut local_probes = 0_usize;
-    for (idx, offset) in self.offsets(at, width, Some(key)).enumerate() {
-      #[cfg(feature = "rayon")]
-      if idx >= 5 {
-        local_probes += 1;
-      }
-      #[cfg(not(feature = "rayon"))]
-      let _ = idx;
+    macro_rules! check_offset {
+      ($offset:expr) => {{
+        let offset: usize = $offset;
+        if offset != 0
+          && offset <= at
+          && pixels[at] == pixels[at - offset]
+          && pixels[at + best] == pixels[at + best - offset]
+        {
+          let length = common_limit(pixels, at, offset, limit);
+          if length > best {
+            best = length;
+            distance = offset;
+          }
+        }
+      }};
+    }
+
+    for offset in [width, 1, self.continuation, width + 1, width - 1] {
       if best >= limit {
         break;
       }
+      check_offset!(offset);
+    }
 
-      if offset == 0
-        || offset > at
-        || pixels[at] != pixels[at - offset]
-        || pixels[at + best] != pixels[at + best - offset]
+    #[cfg(feature = "rayon")]
+    let mut local_probes = 0_usize;
+    let mut next = self.newest[key] as usize;
+    let mask = self.earlier_mask;
+    for _ in 0..Self::DEPTH {
+      let Some(previous) = next.checked_sub(1) else {
+        break;
+      };
+      if best >= limit {
+        break;
+      }
+      #[cfg(not(target_arch = "wasm32"))]
+      if mask == usize::MAX {
+        next = self.earlier[previous - self.base] as usize;
+      } else {
+        if previous >= at {
+          break;
+        }
+        next = if at - previous >= Self::MAX_EARLIER {
+          0
+        } else {
+          let prev_next = self.earlier[previous & mask] as usize;
+          if prev_next > previous { 0 } else { prev_next }
+        };
+      }
+      #[cfg(target_arch = "wasm32")]
       {
-        continue;
+        if previous >= at {
+          break;
+        }
+        next = if at - previous >= Self::MAX_EARLIER {
+          0
+        } else {
+          let prev_next = self.earlier[previous & mask] as usize;
+          if prev_next > previous { 0 } else { prev_next }
+        };
       }
-
-      let length = common_limit(pixels, at, offset, limit);
-
-      if length > best {
-        best = length;
-        distance = offset;
+      #[cfg(feature = "rayon")]
+      {
+        local_probes += 1;
       }
+      check_offset!(at - previous);
     }
 
     #[cfg(feature = "rayon")]
@@ -346,13 +361,15 @@ impl Matches {
     self.find_in(pixels, at, pixels.len(), width, &[])
   }
 
+  #[cfg(not(target_arch = "wasm32"))]
   #[inline(always)]
   pub(super) fn clear_state(&mut self) {
     self.lookahead = None;
     self.continuation = 0;
   }
 
-  #[cfg_attr(not(target_arch = "wasm32"), optimize(speed))]
+  #[cfg(not(target_arch = "wasm32"))]
+  #[optimize(speed)]
   pub(super) fn find_fast(
     &mut self,
     pixels: &[Pixel],
@@ -443,7 +460,7 @@ impl Matches {
     Some((best, distance))
   }
 
-  #[optimize(speed)]
+  #[cfg_attr(not(target_arch = "wasm32"), optimize(speed))]
   pub(super) fn find_in(
     &mut self,
     pixels: &[Pixel],
@@ -507,26 +524,47 @@ pub(super) fn common(pixels: &[Pixel], at: usize, offset: usize) -> usize {
 }
 
 #[cfg_attr(not(target_arch = "wasm32"), inline(always))]
+#[cfg_attr(target_arch = "wasm32", optimize(speed), inline(never))]
 pub(super) fn common_limit(pixels: &[Pixel], at: usize, offset: usize, limit: usize) -> usize {
   if offset == 0 || offset > at || offset > MAX_DISTANCE {
     return 0;
   }
 
   let limit = limit.min(MAX_RUN);
-  let here = pixels[at..at + limit].as_flattened().as_chunks::<16>();
-  let there = pixels[at - offset..at - offset + limit]
-    .as_flattened()
-    .as_chunks::<16>();
+  #[cfg(target_arch = "wasm32")]
+  let mut done = {
+    let here = pixels[at..at + limit].as_flattened().as_chunks::<8>();
+    let there = pixels[at - offset..at - offset + limit]
+      .as_flattened()
+      .as_chunks::<8>();
 
-  for (index, (a, b)) in here.0.iter().zip(there.0).enumerate() {
-    let change = u128::from_le_bytes(*a) ^ u128::from_le_bytes(*b);
+    for (index, (a, b)) in here.0.iter().zip(there.0).enumerate() {
+      let change = u64::from_le_bytes(*a) ^ u64::from_le_bytes(*b);
 
-    if change != 0 {
-      return index * 4 + change.trailing_zeros() as usize / 32;
+      if change != 0 {
+        return index * 2 + change.trailing_zeros() as usize / 32;
+      }
     }
-  }
 
-  let mut done = here.0.len() * 4;
+    here.0.len() * 2
+  };
+  #[cfg(not(target_arch = "wasm32"))]
+  let mut done = {
+    let here = pixels[at..at + limit].as_flattened().as_chunks::<16>();
+    let there = pixels[at - offset..at - offset + limit]
+      .as_flattened()
+      .as_chunks::<16>();
+
+    for (index, (a, b)) in here.0.iter().zip(there.0).enumerate() {
+      let change = u128::from_le_bytes(*a) ^ u128::from_le_bytes(*b);
+
+      if change != 0 {
+        return index * 4 + change.trailing_zeros() as usize / 32;
+      }
+    }
+
+    here.0.len() * 4
+  };
 
   while done < limit && pixels[at + done] == pixels[at + done - offset] {
     done += 1;
