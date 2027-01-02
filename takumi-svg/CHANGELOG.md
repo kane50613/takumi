@@ -1,3 +1,36 @@
+## takumi-svg@0.11.0
+
+### Render paged documents as one image per page
+
+- Render paginated documents as one PNG, JPEG, WebP, or SVG per page with a `%d` (or zero-padded `%03d`) placeholder in `-o`, matching the PDF layout (`@page` rules, margin boxes, `--page`, `--margin`, `--pages`, `--header`, `--footer`, `--background`, `--dpr`, and `--quality`).
+
+  ```sh
+  takumi report.html -o page-%02d.png --dpr 2
+  # writes page-01.png, page-02.png, ...
+  ```
+
+### PNG images encode almost three times as fast
+
+On eight 1200x630 cards, encoding PNG takes 26 ms instead of 70 ms on one native core, and 24 ms instead of 41 ms in WebAssembly. Pixels stay the same and files are about 1% smaller. Animated PNGs that mix flat and detailed frames get up to 15% smaller. The bytes of PNG files change, also inside SVG output, and a GIF can list its colors in another order.
+
+### Large pages render up to twice as fast from the CLI
+
+`takumi` keeps the styles it computed while finding fonts and images, and lays out a page once for a PNG, JPEG, WebP, SVG, or `takumi paint`. A large page takes 0.9 s instead of 2.1 s. The output does not change.
+
+### Sequence multi-scene films in one HTML file with `data-start` and `data-duration`
+
+Elements carrying `data-start` or `data-duration` now live in layout only during their `[start, end)` window and run a local clock starting at `0` when they enter. Scenes chain automatically in document order when `data-start` is omitted, or reference another element's `id` with an optional offset such as `data-start="intro - 0.5"` for overlaps. Styles, fonts, and persistent untimed layers stay in one HTML document across the CLI (`.mp4`, `.webm`, `.mov`, `.gif`, `.apng`, `.webp`, `--sheet`, `--at`), Node (`@takumi-rs/core`), and Rust. Timed elements are not in the WebAssembly build (`@takumi-rs/wasm`) yet.
+
+```html
+<section id="plain" data-duration="3.4">…</section>
+<section id="forest" data-start="plain - 0.6" data-duration="4">…</section>
+<div class="train"></div>
+```
+
+```sh
+takumi climb.html -o climb.mp4
+```
+
 ## takumi-svg@0.10.0
 
 ### `text-box` trims the space above and below text

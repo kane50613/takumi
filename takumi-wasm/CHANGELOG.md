@@ -1,3 +1,109 @@
+## @takumi-rs/wasm@2.28.0
+
+### JPEG output blends translucent pixels over black
+
+Semi-transparent elements and antialiased edges on a transparent canvas now blend over black when encoded as JPEG instead of keeping their unmultiplied RGB channels at full brightness. Opaque images stay on the unchanged fast path.
+
+### Curves with huge coordinates stay inside their shape
+
+A quadratic curve with coordinates in the hundreds of millions could paint pixels outside its own bounds.
+
+### Lossless WebP encodes photos and gradients several times faster
+
+Cards with photos or gradients now export to lossless WebP much faster. On one thread, a 1200x630 card with a photo encodes 7 to 9 times as fast and a gradient card 4 times as fast, with files up to 2% larger. In WebAssembly, a whole card with a photo renders 1.6 to 1.9 times as fast. Flat cards keep their bytes.
+
+### Smaller WebAssembly downloads
+
+With gzip, the image module is 4.8 KB smaller and the PDF module is 6.5 KB smaller. With Brotli, they are 3.3 KB and 4.6 KB smaller. The uncompressed files grow by about 18 KB each.
+
+### Large pages with utility classes resolve styles four times as fast
+
+A page whose stylesheet registers many `@property` rules, as Tailwind CSS v4 writes them, no longer copies a custom property whose value stays the same. The style tree of a large page takes 97 ms instead of 388 ms. The output does not change.
+
+### Broader CSS values, 2D-equivalent 3D transforms, and `clip: rect()`
+
+Stylesheets written for browsers now parse more standard and prefixed values without warnings.
+
+- `align-self`, `justify-self`, and `place-self` accept `auto`, `align-items` and `align-self` accept `first baseline`, and `justify-content` accepts `left` and `right`.
+- Linear gradients accept side corners in either order (`to right bottom`), and `@charset` parses without a warning.
+- `-webkit-sticky`, `-webkit-calc()`, `-webkit-fill-available`, `-moz-available`, and the `-webkit-` and `-moz-` forms of `min-content`, `max-content`, and `fit-content` work like their standard names.
+- `translate3d()`, `translateZ(0)`, `scale3d()`, three-value `scale`, `rotateZ()`, and `matrix3d()` work whenever they equal a 2D transform without perspective or Z depth, and a zero Z scale hides the box.
+- `clip: rect()` clips absolutely and fixed positioned elements, matching common screen-reader-only hide rules.
+
+```css
+/* Before: ignored, so the absolutely positioned element stayed visible */
+/* After: clips the element to an empty box and hides it */
+.sr-only {
+  position: absolute;
+  clip: rect(0, 0, 0, 0);
+}
+.badge {
+  position: -webkit-sticky;
+  justify-content: right;
+  background-image: linear-gradient(to right bottom, #10b981, #2563eb);
+  transform: translate3d(12px, 0, 0) rotateZ(4deg);
+  scale: 1.1 1.1 1;
+}
+```
+
+### Repeated templates export to PNG faster
+
+Large, detailed PNGs can render faster when a template changes text over the same photo or gradient. In a Node WASM dashboard benchmark, each render went from about 12.3 ms to 8.0 ms. Keep the same renderer alive across calls so it can reuse parts of the compressed PNG.
+
+### Images drawn once no longer fill the cache
+
+A server that draws a new photo for every request kept them all until the cache was full. Images nobody has drawn again now share an eighth of `maxBytes`, except for the newest one and images under 64 KiB. In a test with a new photo each time, peak memory went from 164 MB to 52 MB. Images that return stay in the cache as before.
+
+### PNG images encode almost three times as fast
+
+On eight 1200x630 cards, encoding PNG takes 26 ms instead of 70 ms on one native core, and 24 ms instead of 41 ms in WebAssembly. Pixels stay the same and files are about 1% smaller. Animated PNGs that mix flat and detailed frames get up to 15% smaller. The bytes of PNG files change, also inside SVG output, and a GIF can list its colors in another order.
+
+### The WebAssembly downloads are smaller
+
+The image module is 4.4 KB smaller after gzip and the PDF module 2.4 KB smaller. Renders take the same time and look the same. Warnings now print invisible Unicode characters as they are.
+
+### Ship generated `CSS.md` support reference in npm packages
+
+`@takumi-rs/core`, `@takumi-rs/wasm`, `takumi-js`, and `@takumi-rs/cli` now ship a compact, generated `CSS.md` that lists every supported CSS property and sums up at-rules, selectors, units, and functions. It is generated from the tables that parse your CSS. Each package's `README.md` and exported style type doc comments (`Declarations`, `StyleRule`, `CssInput`, `NodeMetadata`) link to the reference.
+
+### Warn about CSS that is not supported without blaming its spelling
+
+A real property that Takumi does not draw yet no longer comes with advice about its spelling.
+
+```css
+.title {
+  writing-mode: vertical-rl;
+}
+/* Before: ignored the property `writing-mode` …, since takumi does not support it. Check its spelling. */
+/* After:  ignored the property `writing-mode` …, since takumi does not support it. */
+```
+
+Values that change nothing stay silent, such as `border-image: none`, `zoom: 1`, `background-attachment: scroll`, and `text-rendering: optimizeLegibility`. So does `scrollbar-color`. A missing generic font such as `sans-serif` is not blamed on the name, and a missing monospaced font has a message of its own.
+
+### Large and repeating backgrounds draw only what is visible
+
+Pages with large gradient or blended backgrounds, or with tiny repeating tiles, render faster and use less memory. One wide page went from 8.6 s and 816 MB to 0.44 s and 56 MB. Pixels stay the same.
+
+### Decoded bitmaps are scaled down once
+
+A bitmap passed as decoded pixels is scaled down close to its drawn size once, and later renders draw from that copy. This covers `background-image`, which scaled it again for every image, and `<img>` with an odd width or height.
+
+### Photos resize faster on native and WebAssembly
+
+Image resizing now processes four rows at a time with AVX-512, AVX2, NEON, and WebAssembly SIMD128 instructions, with byte-identical output. Fresh 1200×630 PNG photo cards render 13 to 35% faster on one native core and 8 to 21% faster in WebAssembly.
+
+### Hebrew, Hangul and Indic text shapes more correctly
+
+The font parser and the text shaper are up to date with their sources. Hebrew double yod with patah, Hangul jamo, Indic vowel signs and required kerning draw as the font intends, and damaged font files are rejected earlier.
+
+### Large transparent WebP images take less memory
+
+A lossy WebP with transparency takes less memory and time to decode and scale, most of all when its alpha is stored plainly, as encoders usually do. A page with a large one went from 385 ms and 417 MB to 248 ms and 104 MB. Pixels stay the same.
+
+### The first image on a cold Worker takes 11% less CPU
+
+The engine has less code to compile before it can draw. The first 1200×630 card in `workerd` went from 87 ms to 77 ms of CPU.
+
 ## @takumi-rs/wasm@2.27.0
 
 ### `text-box` trims the space above and below text

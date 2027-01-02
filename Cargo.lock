@@ -1690,7 +1690,7 @@ dependencies = [
 
 [[package]]
 name = "takumi"
-version = "2.27.0"
+version = "2.28.0"
 dependencies = [
  "criterion",
  "png",
@@ -1720,7 +1720,7 @@ dependencies = [
 
 [[package]]
 name = "takumi-cli"
-version = "0.4.11"
+version = "0.5.0"
 dependencies = [
  "brotli-decompressor",
  "cap-std",
@@ -1742,7 +1742,7 @@ dependencies = [
 
 [[package]]
 name = "takumi-core"
-version = "0.45.0"
+version = "0.46.0"
 dependencies = [
  "bitflags",
  "brotli-decompressor",
@@ -1804,7 +1804,7 @@ dependencies = [
 
 [[package]]
 name = "takumi-pdf"
-version = "0.27.0"
+version = "0.28.0"
 dependencies = [
  "criterion",
  "fdeflate",
@@ -1832,7 +1832,7 @@ dependencies = [
 
 [[package]]
 name = "takumi-raster"
-version = "0.15.0"
+version = "0.16.0"
 dependencies = [
  "png",
  "rayon",
@@ -1845,7 +1845,7 @@ dependencies = [
 
 [[package]]
 name = "takumi-svg"
-version = "0.10.0"
+version = "0.11.0"
 dependencies = [
  "rustc-hash",
  "takumi-core",

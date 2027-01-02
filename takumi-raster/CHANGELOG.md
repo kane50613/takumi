@@ -1,3 +1,90 @@
+## takumi-raster@0.16.0
+
+### Render CSS animations, video, and contact sheets from the CLI
+
+`takumi` now renders CSS `@keyframes` animations directly to `.gif`, `.apng`, and animated `.webp` (when timeline flags such as `--fps` are passed), encodes `.mp4`, `.webm`, and `.mov` through `ffmpeg`, samples any moment with `--at`, and builds labeled contact sheets with `--sheet`.
+
+Still images and PDFs now default to the end of finite CSS animations so fade-in pages appear settled. Pass `--at 0s` to preserve the previous `0ms` frame:
+
+```sh
+# Before (rendered at 0ms)
+takumi card.html -o card.png
+
+# After (default settles finite animations; pass --at 0s for 0ms)
+takumi card.html -o card.png --at 0s
+```
+
+### JPEG output blends translucent pixels over black
+
+Semi-transparent elements and antialiased edges on a transparent canvas now blend over black when encoded as JPEG instead of keeping their unmultiplied RGB channels at full brightness. Opaque images stay on the unchanged fast path.
+
+### Animations export faster on one thread
+
+`write_animation` styles each frame once when it has a single thread. A GIF of 60 small cards takes about 14% less time per frame. The output is byte-identical.
+
+### Curves with huge coordinates stay inside their shape
+
+A quadratic curve with coordinates in the hundreds of millions could paint pixels outside its own bounds.
+
+### Render paged documents as one image per page
+
+- Render paginated documents as one PNG, JPEG, WebP, or SVG per page with a `%d` (or zero-padded `%03d`) placeholder in `-o`, matching the PDF layout (`@page` rules, margin boxes, `--page`, `--margin`, `--pages`, `--header`, `--footer`, `--background`, `--dpr`, and `--quality`).
+
+  ```sh
+  takumi report.html -o page-%02d.png --dpr 2
+  # writes page-01.png, page-02.png, ...
+  ```
+
+### PNG rendering on Alpine Linux is up to 1.9 times as fast
+
+On musl Linux, a renderer with the default cache budget or a larger one keeps the large buffers of a PNG render for the next one, for images up to 2.8 megapixels. With four cores, Alpine draws 2,200 images per second instead of 1,200. Use one renderer for all requests to get this.
+
+### Lossless WebP encodes photos and gradients several times faster
+
+Cards with photos or gradients now export to lossless WebP much faster. On one thread, a 1200x630 card with a photo encodes 7 to 9 times as fast and a gradient card 4 times as fast, with files up to 2% larger. In WebAssembly, a whole card with a photo renders 1.6 to 1.9 times as fast. Flat cards keep their bytes.
+
+### Repeated templates export to PNG faster
+
+Large, detailed PNGs can render faster when a template changes text over the same photo or gradient. In a Node WASM dashboard benchmark, each render went from about 12.3 ms to 8.0 ms. Keep the same renderer alive across calls so it can reuse parts of the compressed PNG.
+
+### Cards with a photo draw in half the time on x86
+
+Sampling a photo uses the AVX2 or AVX-512 instructions of the CPU. A card with a JPEG background went from 5.1 ms to 2.4 ms of drawing on one core.
+
+### PNG images encode almost three times as fast
+
+On eight 1200x630 cards, encoding PNG takes 26 ms instead of 70 ms on one native core, and 24 ms instead of 41 ms in WebAssembly. Pixels stay the same and files are about 1% smaller. Animated PNGs that mix flat and detailed frames get up to 15% smaller. The bytes of PNG files change, also inside SVG output, and a GIF can list its colors in another order.
+
+### Large and repeating backgrounds draw only what is visible
+
+Pages with large gradient or blended backgrounds, or with tiny repeating tiles, render faster and use less memory. One wide page went from 8.6 s and 816 MB to 0.44 s and 56 MB. Pixels stay the same.
+
+### Decoded bitmaps are scaled down once
+
+A bitmap passed as decoded pixels is scaled down close to its drawn size once, and later renders draw from that copy. This covers `background-image`, which scaled it again for every image, and `<img>` with an odd width or height.
+
+### Sequence multi-scene films in one HTML file with `data-start` and `data-duration`
+
+Elements carrying `data-start` or `data-duration` now live in layout only during their `[start, end)` window and run a local clock starting at `0` when they enter. Scenes chain automatically in document order when `data-start` is omitted, or reference another element's `id` with an optional offset such as `data-start="intro - 0.5"` for overlaps. Styles, fonts, and persistent untimed layers stay in one HTML document across the CLI (`.mp4`, `.webm`, `.mov`, `.gif`, `.apng`, `.webp`, `--sheet`, `--at`), Node (`@takumi-rs/core`), and Rust. Timed elements are not in the WebAssembly build (`@takumi-rs/wasm`) yet.
+
+```html
+<section id="plain" data-duration="3.4">…</section>
+<section id="forest" data-start="plain - 0.6" data-duration="4">…</section>
+<div class="train"></div>
+```
+
+```sh
+takumi climb.html -o climb.mp4
+```
+
+### Hebrew, Hangul and Indic text shapes more correctly
+
+The font parser and the text shaper are up to date with their sources. Hebrew double yod with patah, Hangul jamo, Indic vowel signs and required kerning draw as the font intends, and damaged font files are rejected earlier.
+
+### The first image on a cold Worker takes 11% less CPU
+
+The engine has less code to compile before it can draw. The first 1200×630 card in `workerd` went from 87 ms to 77 ms of CPU.
+
 ## takumi-raster@0.15.0
 
 ### Render animation frames on several cores

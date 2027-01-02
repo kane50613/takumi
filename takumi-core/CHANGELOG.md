@@ -1,3 +1,153 @@
+## takumi-core@0.46.0
+
+### Render CSS animations, video, and contact sheets from the CLI
+
+`takumi` now renders CSS `@keyframes` animations directly to `.gif`, `.apng`, and animated `.webp` (when timeline flags such as `--fps` are passed), encodes `.mp4`, `.webm`, and `.mov` through `ffmpeg`, samples any moment with `--at`, and builds labeled contact sheets with `--sheet`.
+
+Still images and PDFs now default to the end of finite CSS animations so fade-in pages appear settled. Pass `--at 0s` to preserve the previous `0ms` frame:
+
+```sh
+# Before (rendered at 0ms)
+takumi card.html -o card.png
+
+# After (default settles finite animations; pass --at 0s for 0ms)
+takumi card.html -o card.png --at 0s
+```
+
+### PNG rendering on Alpine Linux is up to 1.9 times as fast
+
+On musl Linux, a renderer with the default cache budget or a larger one keeps the large buffers of a PNG render for the next one, for images up to 2.8 megapixels. With four cores, Alpine draws 2,200 images per second instead of 1,200. Use one renderer for all requests to get this.
+
+### Lossless WebP encodes photos and gradients several times faster
+
+Cards with photos or gradients now export to lossless WebP much faster. On one thread, a 1200x630 card with a photo encodes 7 to 9 times as fast and a gradient card 4 times as fast, with files up to 2% larger. In WebAssembly, a whole card with a photo renders 1.6 to 1.9 times as fast. Flat cards keep their bytes.
+
+### Add bleed to printed pages
+
+Set `@page { bleed: 3mm }` to print 3 mm beyond each edge. The PDF records the finished size in TrimBox and the extent of the bleed in BleedBox. Page backgrounds paint to the bleed edge.
+
+### Large pages with utility classes resolve styles four times as fast
+
+A page whose stylesheet registers many `@property` rules, as Tailwind CSS v4 writes them, no longer copies a custom property whose value stays the same. The style tree of a large page takes 97 ms instead of 388 ms. The output does not change.
+
+### Print crop marks and registration crosses
+
+Use `@page { marks: crop cross }` to draw both sets of marks outside the bleed. Crop marks give the page a 6 pt bleed unless you set a different length.
+
+### Broader CSS values, 2D-equivalent 3D transforms, and `clip: rect()`
+
+Stylesheets written for browsers now parse more standard and prefixed values without warnings.
+
+- `align-self`, `justify-self`, and `place-self` accept `auto`, `align-items` and `align-self` accept `first baseline`, and `justify-content` accepts `left` and `right`.
+- Linear gradients accept side corners in either order (`to right bottom`), and `@charset` parses without a warning.
+- `-webkit-sticky`, `-webkit-calc()`, `-webkit-fill-available`, `-moz-available`, and the `-webkit-` and `-moz-` forms of `min-content`, `max-content`, and `fit-content` work like their standard names.
+- `translate3d()`, `translateZ(0)`, `scale3d()`, three-value `scale`, `rotateZ()`, and `matrix3d()` work whenever they equal a 2D transform without perspective or Z depth, and a zero Z scale hides the box.
+- `clip: rect()` clips absolutely and fixed positioned elements, matching common screen-reader-only hide rules.
+
+```css
+/* Before: ignored, so the absolutely positioned element stayed visible */
+/* After: clips the element to an empty box and hides it */
+.sr-only {
+  position: absolute;
+  clip: rect(0, 0, 0, 0);
+}
+.badge {
+  position: -webkit-sticky;
+  justify-content: right;
+  background-image: linear-gradient(to right bottom, #10b981, #2563eb);
+  transform: translate3d(12px, 0, 0) rotateZ(4deg);
+  scale: 1.1 1.1 1;
+}
+```
+
+### Repeated templates export to PNG faster
+
+Large, detailed PNGs can render faster when a template changes text over the same photo or gradient. In a Node WASM dashboard benchmark, each render went from about 12.3 ms to 8.0 ms. Keep the same renderer alive across calls so it can reuse parts of the compressed PNG.
+
+### Images drawn once no longer fill the cache
+
+A server that draws a new photo for every request kept them all until the cache was full. Images nobody has drawn again now share an eighth of `maxBytes`, except for the newest one and images under 64 KiB. In a test with a new photo each time, peak memory went from 164 MB to 52 MB. Images that return stay in the cache as before.
+
+### PNG images encode almost three times as fast
+
+On eight 1200x630 cards, encoding PNG takes 26 ms instead of 70 ms on one native core, and 24 ms instead of 41 ms in WebAssembly. Pixels stay the same and files are about 1% smaller. Animated PNGs that mix flat and detailed frames get up to 15% smaller. The bytes of PNG files change, also inside SVG output, and a GIF can list its colors in another order.
+
+### Large pages render up to twice as fast from the CLI
+
+`takumi` keeps the styles it computed while finding fonts and images, and lays out a page once for a PNG, JPEG, WebP, SVG, or `takumi paint`. A large page takes 0.9 s instead of 2.1 s. The output does not change.
+
+### Add `takumi css` command to inspect supported CSS directly from the engine
+
+`takumi css` lists every supported CSS property, at-rule, selector, unit, and function directly from `takumi-core`'s own style tables, answers single-property and prefix queries (`takumi css box-shadow`, `takumi css grid`, `takumi css backdrop-blur`), and emits structured JSON with `--json`.
+
+```sh
+takumi css box-shadow
+takumi css --json
+```
+
+Unsupported-property warnings in the CLI now point to `takumi css <name>` and name the nearest supported property when one is known. Rust users can read the same catalog through `takumi-core`'s opt-in `css-catalog` feature.
+
+### The WebAssembly downloads are smaller
+
+The image module is 4.4 KB smaller after gzip and the PDF module 2.4 KB smaller. Renders take the same time and look the same. Warnings now print invisible Unicode characters as they are.
+
+### Warn about CSS that is not supported without blaming its spelling
+
+A real property that Takumi does not draw yet no longer comes with advice about its spelling.
+
+```css
+.title {
+  writing-mode: vertical-rl;
+}
+/* Before: ignored the property `writing-mode` …, since takumi does not support it. Check its spelling. */
+/* After:  ignored the property `writing-mode` …, since takumi does not support it. */
+```
+
+Values that change nothing stay silent, such as `border-image: none`, `zoom: 1`, `background-attachment: scroll`, and `text-rendering: optimizeLegibility`. So does `scrollbar-color`. A missing generic font such as `sans-serif` is not blamed on the name, and a missing monospaced font has a message of its own.
+
+### Accept CSS lengths for PDF margins, page sizes, and viewports
+
+`margin`, `size`, and `viewport` now accept CSS length strings such as `"2cm"`, `"1cm 2cm"`, `"letter landscape"`, `"210mm 297mm"`, and `{ width: "80mm" }` alongside numbers in CSS px.
+
+```ts
+// Before
+await render(report, { margin: 76, size: { width: 794, height: 1123 } });
+
+// After
+await render(report, { margin: "2cm", size: "210mm 297mm" });
+await render(receipt, { viewport: { width: "80mm" } });
+```
+
+### Photos resize faster on native and WebAssembly
+
+Image resizing now processes four rows at a time with AVX-512, AVX2, NEON, and WebAssembly SIMD128 instructions, with byte-identical output. Fresh 1200×630 PNG photo cards render 13 to 35% faster on one native core and 8 to 21% faster in WebAssembly.
+
+### Sequence multi-scene films in one HTML file with `data-start` and `data-duration`
+
+Elements carrying `data-start` or `data-duration` now live in layout only during their `[start, end)` window and run a local clock starting at `0` when they enter. Scenes chain automatically in document order when `data-start` is omitted, or reference another element's `id` with an optional offset such as `data-start="intro - 0.5"` for overlaps. Styles, fonts, and persistent untimed layers stay in one HTML document across the CLI (`.mp4`, `.webm`, `.mov`, `.gif`, `.apng`, `.webp`, `--sheet`, `--at`), Node (`@takumi-rs/core`), and Rust. Timed elements are not in the WebAssembly build (`@takumi-rs/wasm`) yet.
+
+```html
+<section id="plain" data-duration="3.4">…</section>
+<section id="forest" data-start="plain - 0.6" data-duration="4">…</section>
+<div class="train"></div>
+```
+
+```sh
+takumi climb.html -o climb.mp4
+```
+
+### Hebrew, Hangul and Indic text shapes more correctly
+
+The font parser and the text shaper are up to date with their sources. Hebrew double yod with patah, Hangul jamo, Indic vowel signs and required kerning draw as the font intends, and damaged font files are rejected earlier.
+
+### Large transparent WebP images take less memory
+
+A lossy WebP with transparency takes less memory and time to decode and scale, most of all when its alpha is stored plainly, as encoders usually do. A page with a large one went from 385 ms and 417 MB to 248 ms and 104 MB. Pixels stay the same.
+
+### The first image on a cold Worker takes 11% less CPU
+
+The engine has less code to compile before it can draw. The first 1200×630 card in `workerd` went from 87 ms to 77 ms of CPU.
+
 ## takumi-core@0.45.0
 
 ### `text-box` trims the space above and below text

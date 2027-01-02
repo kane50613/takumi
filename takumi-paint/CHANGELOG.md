@@ -1,3 +1,53 @@
+## takumi-paint@0.12.0
+
+### Large pages with utility classes resolve styles four times as fast
+
+A page whose stylesheet registers many `@property` rules, as Tailwind CSS v4 writes them, no longer copies a custom property whose value stays the same. The style tree of a large page takes 97 ms instead of 388 ms. The output does not change.
+
+### Broader CSS values, 2D-equivalent 3D transforms, and `clip: rect()`
+
+Stylesheets written for browsers now parse more standard and prefixed values without warnings.
+
+- `align-self`, `justify-self`, and `place-self` accept `auto`, `align-items` and `align-self` accept `first baseline`, and `justify-content` accepts `left` and `right`.
+- Linear gradients accept side corners in either order (`to right bottom`), and `@charset` parses without a warning.
+- `-webkit-sticky`, `-webkit-calc()`, `-webkit-fill-available`, `-moz-available`, and the `-webkit-` and `-moz-` forms of `min-content`, `max-content`, and `fit-content` work like their standard names.
+- `translate3d()`, `translateZ(0)`, `scale3d()`, three-value `scale`, `rotateZ()`, and `matrix3d()` work whenever they equal a 2D transform without perspective or Z depth, and a zero Z scale hides the box.
+- `clip: rect()` clips absolutely and fixed positioned elements, matching common screen-reader-only hide rules.
+
+```css
+/* Before: ignored, so the absolutely positioned element stayed visible */
+/* After: clips the element to an empty box and hides it */
+.sr-only {
+  position: absolute;
+  clip: rect(0, 0, 0, 0);
+}
+.badge {
+  position: -webkit-sticky;
+  justify-content: right;
+  background-image: linear-gradient(to right bottom, #10b981, #2563eb);
+  transform: translate3d(12px, 0, 0) rotateZ(4deg);
+  scale: 1.1 1.1 1;
+}
+```
+
+### Warn about CSS that is not supported without blaming its spelling
+
+A real property that Takumi does not draw yet no longer comes with advice about its spelling.
+
+```css
+.title {
+  writing-mode: vertical-rl;
+}
+/* Before: ignored the property `writing-mode` …, since takumi does not support it. Check its spelling. */
+/* After:  ignored the property `writing-mode` …, since takumi does not support it. */
+```
+
+Values that change nothing stay silent, such as `border-image: none`, `zoom: 1`, `background-attachment: scroll`, and `text-rendering: optimizeLegibility`. So does `scrollbar-color`. A missing generic font such as `sans-serif` is not blamed on the name, and a missing monospaced font has a message of its own.
+
+### Large transparent WebP images take less memory
+
+A lossy WebP with transparency takes less memory and time to decode and scale, most of all when its alpha is stored plainly, as encoders usually do. A page with a large one went from 385 ms and 417 MB to 248 ms and 104 MB. Pixels stay the same.
+
 ## takumi-paint@0.11.5
 
 ### The first render in a new process starts sooner
