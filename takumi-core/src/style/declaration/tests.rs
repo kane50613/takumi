@@ -2525,6 +2525,7 @@ fn style_object_unknown_property_warns_once_and_skips_inert_or_prefixed() {
   let typo = parse(r#"{"bakgroundColor":"red"}"#);
   let sheet_warning = unsupported_property(
     "bakground-color",
+    "red",
     cssparser::SourceLocation { line: 0, column: 1 },
   )
   .unwrap();
@@ -2545,6 +2546,98 @@ fn style_object_unknown_property_warns_once_and_skips_inert_or_prefixed() {
     ]
   );
 
+  let known_sheet = unsupported_property(
+    "writing-mode",
+    "vertical-rl",
+    cssparser::SourceLocation { line: 0, column: 1 },
+  )
+  .unwrap()
+  .to_string();
+  assert!(known_sheet.ends_with("since takumi does not support it."));
+  assert!(!known_sheet.contains("Check its spelling."));
+
+  for value in ["0px", "initial"] {
+    assert!(
+      unsupported_property(
+        "background-position-x",
+        value,
+        cssparser::SourceLocation { line: 0, column: 1 },
+      )
+      .is_some_and(|warning| !warning.to_string().contains("spelling")),
+      "{value}"
+    );
+  }
+
+  let known_obj = parse(r#"{"writingMode":"vertical-rl"}"#);
+  assert_eq!(
+    known_obj
+      .declarations
+      .warnings
+      .iter()
+      .map(ToString::to_string)
+      .collect::<Vec<_>>(),
+    vec![
+      "ignored the property `writingMode` in a `style` object, since takumi does not support it."
+    ]
+  );
+
+  for (name, value) in [
+    ("border-image", "none"),
+    ("border-image", "none !important"),
+    ("will-change", "auto"),
+    ("writing-mode", "horizontal-tb"),
+    ("backface-visibility", "visible"),
+    ("zoom", "1"),
+    ("background-attachment", "scroll"),
+    ("background-attachment", "local"),
+    ("background-attachment", "scroll /* not fixed */ !important"),
+    ("text-rendering", "optimizeLegibility"),
+    ("text-rendering", "geometricPrecision"),
+    ("text-rendering", "auto"),
+    ("scrollbar-color", "auto"),
+    ("scrollbar-color", "red blue"),
+  ] {
+    assert!(
+      unsupported_property(
+        name,
+        value,
+        cssparser::SourceLocation { line: 0, column: 1 }
+      )
+      .is_none(),
+      "expected no warning for {name}: {value}"
+    );
+  }
+  for (name, value) in [
+    ("background-attachment", "fixed"),
+    ("text-rendering", "optimizeSpeed"),
+  ] {
+    let warning = unsupported_property(
+      name,
+      value,
+      cssparser::SourceLocation { line: 0, column: 1 },
+    )
+    .expect("expected warning")
+    .to_string();
+    assert!(
+      warning.ends_with("since takumi does not support it."),
+      "{warning}"
+    );
+    assert!(!warning.contains("Check its spelling."), "{warning}");
+  }
+  assert!(
+    parse(r#"{"borderImage":"none","backgroundAttachment":"scroll","willChange":"auto","writingMode":"horizontal-tb","textRendering":"optimizeLegibility","scrollbarColor":"red blue"}"#)
+      .declarations
+      .warnings
+      .is_empty()
+  );
+  assert_eq!(
+    parse(r#"{"backgroundAttachment":"fixed"}"#)
+      .declarations
+      .warnings
+      .len(),
+    1
+  );
+
   let ((), replayed) = Warnings::collect(|warnings| {
     warnings.replay(&typo.declarations.warnings);
     warnings.replay(&typo.declarations.warnings);
@@ -2559,7 +2652,9 @@ fn style_object_unknown_property_warns_once_and_skips_inert_or_prefixed() {
     3
   );
   for name in ["msg", "mspacing", "foo"] {
-    assert!(unsupported_property(name, cssparser::SourceLocation { line: 0, column: 1 }).is_some());
+    assert!(
+      unsupported_property(name, "1", cssparser::SourceLocation { line: 0, column: 1 }).is_some()
+    );
   }
 
   for ignored in [
@@ -2776,6 +2871,22 @@ fn css_values_minimal_repros_parse_without_warnings() {
   assert_eq!(
     JustifyContent::Right.resolve_physical(false, Direction::Ltr),
     JustifyContent::Start
+  );
+}
+
+#[test]
+fn unsupported_property_with_multibyte_utf8_value_does_not_panic() {
+  let warnings = crate::style::StyleSheet::parse(
+    r#"q { quotes: "“" "”" "‘" "’"; } a { quotes: "‘" "’" !important; }"#,
+  )
+  .unwrap()
+  .warnings()
+  .to_vec();
+  assert!(
+    warnings
+      .iter()
+      .any(|w| w.to_string().ends_with("since takumi does not support it.")),
+    "{warnings:?}"
   );
 }
 

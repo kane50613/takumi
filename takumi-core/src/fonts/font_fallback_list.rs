@@ -140,13 +140,32 @@ impl FontFallbackList {
       faces.extend(standard);
     }
 
+    let asks_for_monospace = tokens.iter().any(|token| {
+      matches!(
+        token,
+        FontFamilyToken::Generic(GenericFamilyType::Monospace | GenericFamilyType::UiMonospace)
+      )
+    });
     let mut list = Self {
       faces,
       fallback,
-      missing_monospace: tokens.contains(&FontFamilyToken::Generic(GenericFamilyType::Monospace))
+      missing_monospace: asks_for_monospace
         && fonts
-          .missing_requested_families(&key.family, false)
-          .any(|family| family == "monospace"),
+          .all_faces(&FontFamilyToken::Generic(GenericFamilyType::Monospace))
+          .is_empty()
+        && key
+          .family
+          .tokens()
+          .iter()
+          .take_while(|family| fonts.all_faces(family).is_empty())
+          .any(|family| {
+            matches!(
+              family,
+              FontFamilyToken::Generic(
+                GenericFamilyType::Monospace | GenericFamilyType::UiMonospace
+              )
+            )
+          }),
       ..Self::default()
     };
 

@@ -32,21 +32,23 @@ impl<'i> DeclarationParser<'i> for StyleDeclarationParser<'_> {
     _state: &ParserState,
   ) -> Result<Self::Declaration, ParseError<Self::Error>> {
     let property = PropertyId::from_kebab_case(&name);
-    if property == PropertyId::Ignored
-      && let Some(kind) = unsupported_property(&name, input.current_source_location())
+    let location = (property == PropertyId::Ignored).then(|| input.current_source_location());
+
+    let mut declarations = if self.takes_important {
+      StyleDeclarationBlock::parse_declaration_value(property, &name, input, self.origin)
+    } else {
+      StyleDeclarationBlock::parse_property(property, &name, input, self.origin)
+    }
+    .map_err(ParseError::into)?;
+
+    if let Some(location) = location
+      && let Some(ignored) = declarations.ignored.first()
+      && let Some(kind) = unsupported_property(&name, &ignored.value, location)
     {
       self.warnings.push(kind);
     }
 
-    if !self.takes_important {
-      return StyleDeclarationBlock::parse_property(property, &name, input, self.origin)
-        .map_err(ParseError::into);
-    }
-
-    let mut declarations =
-      StyleDeclarationBlock::parse_declaration_value(property, &name, input, self.origin)
-        .map_err(ParseError::into)?;
-    if input.try_parse(parse_important).is_ok() {
+    if self.takes_important && input.try_parse(parse_important).is_ok() {
       declarations.mark_important();
     }
     Ok(declarations)

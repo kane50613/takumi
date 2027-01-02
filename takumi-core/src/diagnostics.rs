@@ -16,6 +16,7 @@ use rustc_hash::{FxBuildHasher, FxHashMap, FxHashSet};
 
 use crate::layout::omissions::{element, excerpt, shortened};
 use crate::resources::cache::Allocation;
+use crate::style::{GenericFamilyType, UnsupportedKind, classify_unsupported_property};
 
 /// Something a render could not draw as its source asks, and went on without. Its text is written
 /// when it is displayed. Clones are the same warning.
@@ -250,8 +251,13 @@ impl fmt::Display for WarningKind {
         column,
       } => write!(
         f,
-        "ignored the property `{property}` at line {}, column {column} of its style sheet or `style` attribute, since takumi does not support it. Check its spelling.",
-        line + 1
+        "ignored the property `{property}` at line {}, column {column} of its style sheet or `style` attribute, since takumi does not support it.{}",
+        line + 1,
+        if classify_unsupported_property(property) == UnsupportedKind::Known {
+          ""
+        } else {
+          " Check its spelling."
+        }
       ),
       Self::UnknownUtility { tw, index, tag } => write!(
         f,
@@ -279,10 +285,17 @@ impl fmt::Display for WarningKind {
       ),
       Self::UnsupportedValue { message } | Self::DroppedValue { message } => f.write_str(message),
       Self::InvalidCss { message } => write!(f, "ignoring {message}"),
+      Self::UnresolvedFontFamily { family } if family == "monospace" => f.write_str(
+        "no monospaced font is loaded for font-family \"monospace\", so text falls back to a proportional font. Load a monospaced font.",
+      ),
       Self::UnresolvedFontFamily { family } => {
         f.write_str("no face is loaded for font-family ")?;
         serialize_string(family, f)?;
-        f.write_str(", so text falls back to the next family that has one. Load the font, or check the name in font-family.")
+        f.write_str(", so text falls back to the next family that has one.")?;
+        if GenericFamilyType::parse(family).is_none() {
+          f.write_str(" Load the font, or check the name in font-family.")?;
+        }
+        Ok(())
       }
       Self::ImageDecodeFailed {
         src: Some(src),
@@ -544,5 +557,29 @@ mod tests {
   fn codes_are_kebab_case() {
     assert_eq!(WarningCode::UnsupportedCss.as_str(), "unsupported-css");
     assert_eq!(decode_failure(0).code().as_str(), "image-decode-failed");
+  }
+
+  #[test]
+  fn generic_and_monospace_font_warnings_do_not_blame_spelling() {
+    let mono = WarningKind::UnresolvedFontFamily {
+      family: "monospace".into(),
+    }
+    .to_string();
+    assert!(mono.contains("no monospaced font is loaded"));
+    assert!(!mono.contains("check the name in font-family"));
+
+    for generic in ["serif", "sans-serif", "system-ui", "ui-monospace"] {
+      let text = WarningKind::UnresolvedFontFamily {
+        family: generic.into(),
+      }
+      .to_string();
+      assert!(!text.contains("check the name in font-family"), "{text}");
+    }
+
+    let custom = WarningKind::UnresolvedFontFamily {
+      family: "MissingBrand".into(),
+    }
+    .to_string();
+    assert!(custom.contains("check the name in font-family"));
   }
 }

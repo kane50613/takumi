@@ -4,6 +4,9 @@ use cssparser::{Delimiter, ParseError, ParseErrorKind, Parser, SourceLocation, p
 
 use smallvec::smallvec;
 
+use super::unsupported::{
+  UnsupportedKind, classify_unsupported_property, is_silent_value, lookup_known_property,
+};
 use crate::diagnostics::WarningKind;
 use crate::style::{
   CssExpectedMessage, CssInput, CssWideKeyword, DeferredDeclaration, FromCss, LonghandId,
@@ -276,54 +279,56 @@ pub(in crate::style) fn snake_to_css_name(name: &&str) -> Box<str> {
   kebab.into()
 }
 
-/// Whether an unsupported property changes nothing in a render, which has no pointer, scrolling, or elapsed time.
-pub(in crate::style) fn is_inert_property(name: &str) -> bool {
-  let name = name.to_ascii_lowercase();
-
-  // `scroll-` leaves out `scrollbar-gutter` and `scrollbar-width`, which change the layout.
-  ["transition", "scroll-", "overscroll-behavior"]
-    .iter()
-    .any(|prefix| name.starts_with(prefix))
-    || matches!(
-      name.as_str(),
-      "cursor"
-        | "pointer-events"
-        | "user-select"
-        | "touch-action"
-        | "resize"
-        | "caret-color"
-        | "text-size-adjust"
-        | "print-color-adjust"
-        | "forced-color-adjust"
-        | "interpolate-size"
-        | "overflow-anchor"
-    )
-}
-
 /// Whether a style-object key is written for a particular CSS engine.
 pub(in crate::style) fn is_vendor_style_key(name: &str) -> bool {
   name.starts_with('-') || strip_vendor_prefix(&normalize_camel_property_name(name)).is_some()
 }
 
-/// Whether a camelCase style-object key maps to an inert property that changes nothing in a render.
-pub(in crate::style) fn is_inert_style_key(name: &str) -> bool {
-  is_inert_property(&normalize_camel_property_name(name).replace('_', "-"))
+/// Warning text for an unsupported camelCase style-object `key` with `value`, or `None` when it
+/// is inert or a silent value.
+pub(in crate::style) fn unsupported_style_key_message(key: &str, value: &str) -> Option<String> {
+  let kebab = normalize_camel_property_name(key).replace('_', "-");
+  let spelling = match classify_unsupported_property(&kebab) {
+    UnsupportedKind::Inert => return None,
+    UnsupportedKind::Known => {
+      if lookup_known_property(&kebab).is_some_and(|known| is_silent_value(known, value)) {
+        return None;
+      }
+      ""
+    }
+    UnsupportedKind::Unknown => " Check its spelling.",
+  };
+  Some(format!(
+    "ignored the property `{key}` in a `style` object, since takumi does not support it.{spelling}"
+  ))
 }
 
 /// What to warn of for the declaration of a property takumi has no support for, none when it could
 /// not change the render.
-pub(crate) fn unsupported_property(name: &str, location: SourceLocation) -> Option<WarningKind> {
+pub(crate) fn unsupported_property(
+  name: &str,
+  value: &str,
+  location: SourceLocation,
+) -> Option<WarningKind> {
   // A vendor-prefixed property is written for another engine, not by mistake.
   if name.starts_with('-') {
     return None;
   }
 
-  if is_inert_property(name) {
-    log::debug!(
-      target: "takumi::style",
-      "ignored the property `{name}`, which changes nothing in a render"
-    );
-    return None;
+  match classify_unsupported_property(name) {
+    UnsupportedKind::Inert => {
+      log::debug!(
+        target: "takumi::style",
+        "ignored the property `{name}`, which changes nothing in a render"
+      );
+      return None;
+    }
+    UnsupportedKind::Known => {
+      if lookup_known_property(name).is_some_and(|known| is_silent_value(known, value)) {
+        return None;
+      }
+    }
+    UnsupportedKind::Unknown => {}
   }
 
   Some(WarningKind::UnsupportedProperty {
