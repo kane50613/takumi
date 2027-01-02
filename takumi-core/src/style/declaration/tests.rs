@@ -2680,11 +2680,7 @@ fn property_value_tags_match_table_types() {
   let mut style = ComputedStyle::default();
   let other = ComputedStyle::default();
   let sizing = SizingContext::for_media(crate::viewport::Viewport::new((1000, 800)));
-  let interp = InterpolationContext {
-    progress: 0.5,
-    sizing: &sizing,
-    current_color: Color::black().into(),
-  };
+  let interp = InterpolationContext::new(0.5, &sizing, Color::black().into());
 
   for id in LonghandId::ALL {
     let expected = id.debug_expected_type_id();

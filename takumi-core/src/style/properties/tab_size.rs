@@ -4,7 +4,7 @@ use cssparser::Parser;
 
 use crate::style::{
   ComputedValue, FromCss, InterpolationContext, Length, NonNegative, ParseResult, ToCss,
-  ValueError, ValueParser, discrete, impl_length_variant, lerp,
+  ValueError, ValueParser, impl_length_variant, lerp,
 };
 
 /// `tab-size`, as Blink's `TabSize`: tab stops a number of space advances, or a length, apart.
@@ -48,7 +48,7 @@ impl ComputedValue for TabSize {
     match (from, to) {
       (Self::Spaces(from), Self::Spaces(to)) => Self::Spaces(lerp(*from, *to, at.progress)),
       (Self::Length(from), Self::Length(to)) => Self::Length(at.between(from, to)),
-      _ => discrete(from, to, at.progress),
+      _ => at.discrete(from, to),
     }
   }
 }

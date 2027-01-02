@@ -416,10 +416,22 @@ const AT_RULES: &[AtRuleEntry] = &[
   },
   AtRuleEntry {
     name: "@starting-style",
-    supported: false,
-    summary: "Not supported",
-    note: Some("Dropped when parsed. Use @keyframes and animation for animated entry."),
-    example: None,
+    supported: cfg!(feature = "animation"),
+    summary: if cfg!(feature = "animation") {
+      "Entry values for CSS transitions on initial render (top-level or nested)"
+    } else {
+      "Not supported"
+    },
+    note: Some(if cfg!(feature = "animation") {
+      "Nothing happens after load in a render without scripts, so @starting-style is the only trigger for CSS transitions."
+    } else {
+      "Dropped when parsed without the animation feature."
+    }),
+    example: if cfg!(feature = "animation") {
+      Some("@starting-style { .card { opacity: 0; } }")
+    } else {
+      None
+    },
   },
   AtRuleEntry {
     name: "@namespace",
@@ -1026,7 +1038,7 @@ fn classify_group(id: PropertyId, name: &str) -> CssGroupId {
     return CssGroupId::Flexbox;
   }
 
-  if name.starts_with("animation") {
+  if name.starts_with("animation") || name.starts_with("transition") {
     return CssGroupId::Animation;
   }
 
@@ -1622,13 +1634,20 @@ mod tests {
       CssQueryResult::Unsupported { nearest: Some(ref n), .. } if n.contains("backdrop-filter")
     ));
     assert!(matches!(
-      lookup(&cat, "transition"),
-      CssQueryResult::Unsupported {
-        inert: true,
-        nearest: Some(_),
-        ..
-      }
+      lookup(&cat, "scroll-behavior"),
+      CssQueryResult::Unsupported { inert: true, .. }
     ));
+    #[cfg(feature = "animation")]
+    {
+      assert!(matches!(
+        lookup(&cat, "transition"),
+        CssQueryResult::Property { property, .. } if property.name == "transition"
+      ));
+      assert!(matches!(
+        lookup(&cat, "@starting-style"),
+        CssQueryResult::AtRules { rules, .. } if rules.len() == 1 && rules[0].supported
+      ));
+    }
     assert!(matches!(
       lookup(&cat, "@page"),
       CssQueryResult::AtRules { rules, .. } if rules.len() == 1 && rules[0].supported
@@ -1684,11 +1703,6 @@ mod tests {
         "perspective" => "500px",
         "transform-style" => "preserve-3d",
         "backface-visibility" => "hidden",
-        "transition" => "opacity 200ms ease",
-        "transition-property" => "opacity",
-        "transition-duration" => "200ms",
-        "transition-timing-function" => "ease-in-out",
-        "transition-delay" => "50ms",
         "shape-outside" => "circle(50%)",
         "box-reflect" => "below 4px",
         "background-attachment" => "fixed",

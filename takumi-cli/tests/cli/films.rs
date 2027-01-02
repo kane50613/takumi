@@ -703,3 +703,98 @@ fn contact_sheet_keeps_inclusive_endpoint_when_css_animation_outlasts_timed_elem
     "expected green final tile at 1000ms, got {right_tile:?} (sheet {w}x{h})"
   );
 }
+
+#[test]
+fn timed_section_runs_starting_style_transition_on_local_clock_and_infers_duration() {
+  let dir = TempDir::new("film-starting-style");
+  fs::write(
+    dir.join("scene.html"),
+    r#"<!doctype html><style>
+      * { margin: 0; padding: 0; }
+      body { width: 80px; height: 80px; background: #000; }
+      section {
+        width: 80px;
+        height: 80px;
+        background: #ff0000;
+        opacity: 1;
+        transition: opacity 400ms linear;
+        @starting-style { opacity: 0; }
+      }
+    </style>
+    <body><section data-start="1" data-duration="1"></section></body>"#,
+  )
+  .unwrap();
+
+  for (at, out) in [
+    ("0.5s", "before.png"),
+    ("1s", "enter.png"),
+    ("1.2s", "mid.png"),
+    ("1.5s", "settled.png"),
+  ] {
+    let run = dir.takumi(&[
+      "scene.html",
+      "-o",
+      out,
+      "--width",
+      "80",
+      "--height",
+      "80",
+      "--at",
+      at,
+    ]);
+    assert!(
+      run.status.success(),
+      "{at}: {}",
+      String::from_utf8_lossy(&run.stderr)
+    );
+  }
+
+  assert_eq!(pixel_at(&dir.join("before.png"), 40, 40), [0, 0, 0, 255]);
+  assert_eq!(pixel_at(&dir.join("enter.png"), 40, 40), [0, 0, 0, 255]);
+  let mid = pixel_at(&dir.join("mid.png"), 40, 40);
+  assert!(
+    mid[0] >= 120 && mid[0] <= 136 && mid[1] == 0 && mid[2] == 0,
+    "mid={mid:?}"
+  );
+  assert_eq!(pixel_at(&dir.join("settled.png"), 40, 40), [255, 0, 0, 255]);
+
+  // Omitted data-duration infers length from the section's @starting-style transition,
+  // so default still rendering settles at the end of the entry transition.
+  fs::write(
+    dir.join("inferred.html"),
+    r#"<!doctype html><style>
+      * { margin: 0; padding: 0; }
+      body { width: 80px; height: 80px; background: #000; }
+      section {
+        width: 80px;
+        height: 80px;
+        background: #ff0000;
+        opacity: 1;
+        transition: opacity 500ms linear;
+        @starting-style { opacity: 0; }
+      }
+    </style>
+    <body><section data-start="0.5"></section></body>"#,
+  )
+  .unwrap();
+
+  let still = dir.takumi(&[
+    "inferred.html",
+    "-o",
+    "inferred.png",
+    "--width",
+    "80",
+    "--height",
+    "80",
+  ]);
+  assert!(
+    still.status.success(),
+    "{}",
+    String::from_utf8_lossy(&still.stderr)
+  );
+  let inferred = pixel_at(&dir.join("inferred.png"), 40, 40);
+  assert!(
+    inferred[0] >= 250 && inferred[1] == 0 && inferred[2] == 0,
+    "inferred={inferred:?}"
+  );
+}

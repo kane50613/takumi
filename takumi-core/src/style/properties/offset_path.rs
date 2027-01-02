@@ -10,7 +10,7 @@ use crate::{
   path_data::PathData,
   style::{
     Angle, BasicShape, ComputedValue, FromCss, Holds, Length, ParseResult, ShapePosition,
-    SizingContext, ToCss, ValueParser, discrete, impl_css_enum, parse_nested_block,
+    SizingContext, ToCss, ValueParser, impl_css_enum, parse_nested_block,
   },
 };
 
@@ -133,6 +133,8 @@ pub enum OffsetPath {
 }
 
 impl ComputedValue for OffsetPath {
+  const IS_DISCRETE: bool = false;
+
   fn make_computed(&mut self, sizing: &SizingContext) {
     if let OffsetPath::Shape(shape) = self {
       shape.make_computed(sizing);
@@ -144,6 +146,13 @@ impl ComputedValue for OffsetPath {
       Self::Shape(shape) => shape.list_bytes(held),
       Self::Ray(ray) => ray.position.list_bytes(held),
       Self::CoordBox(_) => 0,
+    }
+  }
+
+  fn between(from: &Self, to: &Self, at: &InterpolationContext<'_>) -> Self {
+    match (from, to) {
+      (Self::Shape(from), Self::Shape(to)) => Self::Shape(at.between(from, to)),
+      _ => at.discrete(from, to),
     }
   }
 }
@@ -275,7 +284,7 @@ impl ComputedValue for OffsetRotate {
       (Self::Auto(from), Self::Auto(to)) => Self::Auto(at.between(&from, &to)),
       (Self::Reverse(from), Self::Reverse(to)) => Self::Reverse(at.between(&from, &to)),
       (Self::Fixed(from), Self::Fixed(to)) => Self::Fixed(at.between(&from, &to)),
-      _ => discrete(from, to, at.progress),
+      _ => at.discrete(from, to),
     }
   }
 }

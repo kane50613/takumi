@@ -120,7 +120,12 @@ mod imp {
       ((idx & PROBE_TAG) != 0).then_some((idx & !PROBE_TAG) as usize)
     }
 
-    #[cfg(any(feature = "png", feature = "gif", feature = "webp"))]
+    #[cfg(any(
+      feature = "png",
+      feature = "gif",
+      feature = "webp",
+      feature = "animation"
+    ))]
     #[inline]
     pub(crate) fn start_ms(&self, resources: &RenderResources) -> u64 {
       let idx = self.0.get();
@@ -160,7 +165,12 @@ mod imp {
       resources.document_time_ms().saturating_sub(offset)
     }
 
-    #[cfg(any(feature = "png", feature = "gif", feature = "webp"))]
+    #[cfg(any(
+      feature = "png",
+      feature = "gif",
+      feature = "webp",
+      feature = "animation"
+    ))]
     #[inline]
     pub(crate) fn sample_time<T>(
       &self,
@@ -1837,7 +1847,12 @@ mod imp {
       resources.document_time_ms()
     }
 
-    #[cfg(any(feature = "png", feature = "gif", feature = "webp"))]
+    #[cfg(any(
+      feature = "png",
+      feature = "gif",
+      feature = "webp",
+      feature = "animation"
+    ))]
     #[inline(always)]
     pub(crate) fn sample_time<T>(
       &self,

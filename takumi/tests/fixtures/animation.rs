@@ -208,3 +208,80 @@ fn animation_keyframe_interpolation() {
     KEYFRAME_INTERPOLATION_FPS,
   );
 }
+
+const STARTING_STYLE_TRANSITION_FPS: u32 = 10;
+const STARTING_STYLE_TRANSITION_DURATION_MS: u32 = 300;
+
+fn starting_style_transition_frames() -> Vec<AnimationFrame> {
+  let stylesheet = StyleSheet::parse(
+    r#"
+      .stage {
+        display: flex;
+        width: 100%;
+        height: 100%;
+        align-items: center;
+        justify-content: center;
+        background: rgb(15, 23, 42);
+      }
+
+      .card {
+        width: 280px;
+        height: 112px;
+        border-radius: 20px;
+        display: flex;
+        align-items: center;
+        justify-content: center;
+        background-color: rgb(56, 189, 248);
+        color: rgb(15, 23, 42);
+        font-size: 28px;
+        font-weight: 700;
+        opacity: 1;
+        transform: translateY(0px);
+        clip-path: inset(0px 0px 0px 0px round 20px);
+        transition:
+          opacity 200ms linear,
+          transform 200ms linear,
+          background-color 200ms linear,
+          clip-path 200ms linear;
+
+        @starting-style {
+          opacity: 0.2;
+          transform: translateY(48px);
+          background-color: rgb(129, 140, 248);
+          clip-path: inset(0px 70px 0px 70px round 20px);
+        }
+      }
+    "#,
+  )
+  .unwrap_or_else(|error| panic!("expected stylesheet to parse: {error:?}"));
+
+  let root = Node::container([Node::container([Node::text("Starting style".to_string())])
+    .with_tag_name("div")
+    .with_class_name("card")])
+  .with_tag_name("div")
+  .with_class_name("stage");
+
+  let scene = SequentialScene::builder()
+    .options(
+      RenderOptions::builder()
+        .viewport(Viewport::new((480, 240)))
+        .node(root)
+        .fonts(&CONTEXT)
+        .stylesheet(stylesheet.into())
+        .build(),
+    )
+    .duration_ms(STARTING_STYLE_TRANSITION_DURATION_MS)
+    .build();
+
+  render_animation(&[scene], STARTING_STYLE_TRANSITION_FPS).unwrap()
+}
+
+#[test]
+fn animation_starting_style_transition() {
+  run_animation_fixture_test(
+    starting_style_transition_frames(),
+    "animation_starting_style_transition",
+    STARTING_STYLE_TRANSITION_DURATION_MS,
+    STARTING_STYLE_TRANSITION_FPS,
+  );
+}

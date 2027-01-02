@@ -10,7 +10,7 @@ use crate::{
   path_data::PathData,
   style::{
     ColorInput, ComputedValue, FromCss, Holds, Length, NonNegative, ParseMode, ParseResult,
-    SizingContext, ToCss, ValueError, ValueParser, discrete, impl_computed_fields, impl_css_enum,
+    SizingContext, ToCss, ValueError, ValueParser, impl_computed_fields, impl_css_enum,
     impl_length_variant, interpolate_repeated_list, lerp, parse_nested_block, unexpected_token,
   },
 };
@@ -110,7 +110,7 @@ impl ComputedValue for SvgPaint {
   fn between(from: &Self, to: &Self, at: &InterpolationContext<'_>) -> Self {
     match (from, to) {
       (Self::Color(from), Self::Color(to)) => Self::Color(at.between(from, to)),
-      _ => discrete(from, to, at.progress),
+      _ => at.discrete(from, to),
     }
   }
 }
@@ -206,10 +206,8 @@ impl ComputedValue for StrokeDasharray {
   const IS_DISCRETE: bool = false;
 
   fn between(from: &Self, to: &Self, at: &InterpolationContext<'_>) -> Self {
-    interpolate_repeated_list(&from.0, &to.0, at).map_or_else(
-      || discrete(from, to, at.progress),
-      |lengths| Self(lengths.into()),
-    )
+    interpolate_repeated_list(&from.0, &to.0, at)
+      .map_or_else(|| at.discrete(from, to), |lengths| Self(lengths.into()))
   }
 }
 
@@ -619,7 +617,7 @@ impl ComputedValue for BaselineShift {
   fn between(from: &Self, to: &Self, at: &InterpolationContext<'_>) -> Self {
     match (from, to) {
       (Self::Length(from), Self::Length(to)) => Self::Length(at.between(from, to)),
-      _ => discrete(from, to, at.progress),
+      _ => at.discrete(from, to),
     }
   }
 }
@@ -735,7 +733,7 @@ impl ComputedValue for SvgPath {
   fn between(from: &Self, to: &Self, at: &InterpolationContext<'_>) -> Self {
     from
       .lerped(to, at.progress)
-      .unwrap_or_else(|| discrete(from, to, at.progress))
+      .unwrap_or_else(|| at.discrete(from, to))
   }
 }
 

@@ -17,7 +17,7 @@ skrifa.workspace = true
 path = "../takumi-core"
 version = "0.45.0"
 default-features = false
-features = ["png", "webp-reader"]
+features = ["png", "webp-reader", "animation"]
 
 [dependencies.rayon]
 workspace = true

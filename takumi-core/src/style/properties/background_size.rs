@@ -4,8 +4,7 @@ use cssparser::{Token, match_ignore_ascii_case};
 
 use crate::style::{
   ComputedValue, FromCss, Holds, InterpolationContext, Length, ListInterpolationStrategy,
-  ParseResult, SizingContext, ToCss, ValueParser, discrete, impl_comma_list_from_css,
-  unexpected_token,
+  ParseResult, SizingContext, ToCss, ValueParser, impl_comma_list_from_css, unexpected_token,
 };
 
 /// Parsed `background-size` for one layer.
@@ -94,7 +93,7 @@ impl ComputedValue for BackgroundSize {
         width: at.between(from_width, to_width),
         height: at.between(from_height, to_height),
       },
-      _ => discrete(from, to, at.progress),
+      _ => at.discrete_if_changed(from, to),
     }
   }
 }

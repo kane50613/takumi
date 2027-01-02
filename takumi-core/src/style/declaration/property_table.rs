@@ -272,6 +272,16 @@ define_style! {
       animation_name: AnimationNames where initial = "none",
       animation_play_state: AnimationPlayStates where initial = "running",
       animation_timing_function: AnimationTimingFunctions where initial = "ease",
+      #[cfg(feature = "animation")]
+      transition_behavior: TransitionBehaviors where initial = "normal" where note = "Use allow-discrete to transition discrete properties during a @starting-style entry transition. display holds its visible value across the transition, while other discrete properties flip at 50%." where example = "transition-behavior: allow-discrete",
+      #[cfg(feature = "animation")]
+      transition_delay: AnimationDurations where initial = "0s" where note = "Applies to @starting-style entry transitions. Nothing happens after load without scripts.",
+      #[cfg(feature = "animation")]
+      transition_duration: AnimationDurations where non_negative = true where initial = "0s" where note = "Applies to @starting-style entry transitions. Nothing happens after load without scripts." where example = "transition-duration: 300ms",
+      #[cfg(feature = "animation")]
+      transition_property: TransitionProperties where initial = "all" where note = "Applies to @starting-style entry transitions. Nothing happens after load without scripts." where example = "transition-property: opacity, transform",
+      #[cfg(feature = "animation")]
+      transition_timing_function: AnimationTimingFunctions where initial = "ease" where note = "Applies to @starting-style entry transitions. Nothing happens after load without scripts.",
       backdrop_filter: Filters where example = "backdrop-filter: blur(12px)",
       box_shadow: Option<BoxShadows> where example = "box-shadow: 0 4px 12px #0003",
       clip: Clip where note = "Applies to position: absolute and fixed elements; prefer clip-path: inset()." where example = "clip: rect(0, 100px, 100px, 0)",
@@ -480,6 +490,14 @@ define_style! {
       AnimationPlayState = play_state,
       AnimationName = name,
     ] where example = "animation: fade-in 600ms ease-out forwards",
+    #[cfg(feature = "animation")]
+    transition: Transitions => [
+      TransitionProperty: property,
+      TransitionDuration: duration,
+      TransitionTimingFunction: timing_function,
+      TransitionDelay: delay,
+      TransitionBehavior: behavior,
+    ] where note = "Nothing happens after load in a render without scripts, so @starting-style is the only trigger." where example = "transition: opacity 300ms ease-out",
     padding: Sides<Length> => [PaddingTop, PaddingRight, PaddingBottom, PaddingLeft],
     padding_inline: SpacePair<Length> => [PaddingInlineStart, PaddingInlineEnd],
     padding_block: SpacePair<Length> => [PaddingTop, PaddingBottom],

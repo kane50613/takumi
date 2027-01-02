@@ -1,3 +1,5 @@
+#[cfg(feature = "animation")]
+use crate::style::discrete;
 use crate::style::impl_css_enum;
 
 /// This enum determines the layout algorithm used for the children of a node.
@@ -81,6 +83,18 @@ impl_css_enum!(
 );
 
 impl Display {
+  /// CSS Display 4 §2.9 / CSS Transitions 2: between `none` and a visible value, the visible
+  /// value holds for the entire open interval `0 < p < 1`; two visible values flip at 50%.
+  #[cfg(feature = "animation")]
+  pub(crate) fn interpolate(self, to: Self, progress: f32) -> Self {
+    match (self, to) {
+      (Self::None, _) if progress > 0.0 => to,
+      (_, Self::None) if progress < 1.0 => self,
+      (Self::None, _) | (_, Self::None) => Self::None,
+      _ => discrete(&self, &to, progress),
+    }
+  }
+
   /// Returns true if the display creates an inline formatting context.
   pub(crate) fn is_inline(&self) -> bool {
     *self == Display::Inline

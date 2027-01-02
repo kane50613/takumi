@@ -80,6 +80,9 @@ pub(crate) struct MatchedProperties<'m> {
   pub(crate) layer: usize,
   /// Sheet rules in source order, then utilities in Tailwind order.
   pub(crate) position: usize,
+  /// Whether this block came from `@starting-style`.
+  #[cfg(feature = "animation")]
+  pub(crate) starting_style: bool,
 }
 
 /// A block of a [`RuleTable`]: the place of its rule twice, plus one for the `!important` block of
@@ -104,6 +107,9 @@ struct RuleTable<'a> {
   utilities: Vec<Arc<TwRule>>,
   /// The named layers and the `tw` layer after them.
   layers: usize,
+  /// Whether any sheet in this table contains `@starting-style` rules.
+  #[cfg(feature = "animation")]
+  has_starting_style: bool,
 }
 
 #[derive(Debug)]
@@ -126,11 +132,15 @@ impl RuleTable<'_> {
           block: &preflight.declarations,
           layer: 0,
           position: 0,
+          #[cfg(feature = "animation")]
+          starting_style: false,
         },
         None => MatchedProperties {
           block: &rule.declarations,
           layer: self.layers - 1,
           position,
+          #[cfg(feature = "animation")]
+          starting_style: false,
         },
       };
     }
@@ -152,6 +162,8 @@ impl RuleTable<'_> {
         .layer_order
         .map_or(self.layers, |layer| sheet.layer_offset + layer),
       position,
+      #[cfg(feature = "animation")]
+      starting_style: rule.starting_style,
     }
   }
 }
@@ -185,6 +197,24 @@ impl<'m> MatchedDeclarationsView<'m> {
       .table
       .into_iter()
       .flat_map(move |table| blocks.iter().map(|&number| table.properties(number)))
+  }
+
+  /// All matched blocks (normal and `!important`) in a single pass.
+  #[cfg(feature = "animation")]
+  pub(crate) fn all_blocks(&self) -> impl Iterator<Item = MatchedProperties<'m>> + use<'m> {
+    let blocks = self.blocks;
+
+    self
+      .table
+      .into_iter()
+      .flat_map(move |table| blocks.iter().map(|&number| table.properties(number)))
+  }
+
+  /// Whether any matched block belongs to `@starting-style`.
+  #[cfg(feature = "animation")]
+  pub(crate) fn has_starting_style(&self) -> bool {
+    self.table.is_some_and(|table| table.has_starting_style)
+      && self.all_blocks().any(|props| props.starting_style)
   }
 
   /// Names what it holds among the views of the same render.
@@ -691,6 +721,14 @@ pub(crate) fn match_stylesheets_in_containers<'a>(
     sheet_rules: rule_offset,
     utilities,
     layers,
+    #[cfg(feature = "animation")]
+    has_starting_style: placements.iter().any(|placement| {
+      placement
+        .sheet
+        .rules()
+        .iter()
+        .any(|rule| rule.starting_style)
+    }),
   };
 
   // Every distinct media query list gates some rule, so none matching means no

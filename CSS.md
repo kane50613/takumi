@@ -1,13 +1,13 @@
-# Takumi CSS (344 properties)
+# Takumi CSS (350 properties)
 
 Generated from the table that parses your CSS. Use kebab-case or camelCase; run `takumi css <name>` for details.
 
 - Globals: initial inherit unset revert revert-layer revert-rule `--*` var() (prefixes stripped).
-- At-rules: @media @container @supports @layer @scope @keyframes @property @font-face @page @theme @apply (@supports: decls; @container: size; @page: PDF). No @counter-style; @import: Tailwind v4 (JS/WASM), local/data: (CLI).
+- At-rules: @media @container @supports @layer @scope @keyframes @property @font-face @page @theme @apply @starting-style (@supports: decls; @container: size; @page: PDF). No @counter-style; @import: Tailwind v4 (JS/WASM), local/data: (CLI).
 - Selectors: basic & :is() :where() :not() :has() :nth-child(An+B of S) :lang() :dir() :scope ::before ::after; attrs (:disabled :enabled :checked :indeterminate :placeholder-shown :read-only :read-write :required :optional). No match: :hover :focus :active :visited ::first-line ::first-letter ::placeholder ::marker ::selection.
 - Units: px cm mm q in pt pc em rem ex cap rcap ch lh rlh vw vh vi vb vmin vmax dvh cqw cqh cqi cqb cqmin cqmax % deg rad grad turn s ms dppx x dpi dpcm hz khz (+sv*/lv*/dv*).
 - Functions: math (calc round min max clamp mod rem abs sign sin cos tan asin acos atan atan2 pow sqrt hypot log exp), color (rgb rgba hsl hsla hwb lab lch oklab oklch color color-mix light-dark), gradients, attr() (content only); see filter/transform below. No env().
-- No: backdrop-blur (backdrop-filter: blur()), text-stroke (-webkit-text-stroke), writing-mode (horizontal-tb), columns/column-count (grid/flex), transition* (silent; use @keyframes+animation).
+- No: backdrop-blur (backdrop-filter: blur()), text-stroke (-webkit-text-stroke), writing-mode (horizontal-tb), columns/column-count (grid/flex).
 
 ## Layout
 
@@ -266,6 +266,12 @@ animation-iteration-count
 animation-name
 animation-play-state
 animation-timing-function
+transition
+transition-behavior
+transition-delay
+transition-duration
+transition-property
+transition-timing-function
 
 ## Fragmentation
 

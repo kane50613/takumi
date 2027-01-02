@@ -47,6 +47,17 @@ pub(super) fn registered_custom_property_parent_style<'a>(
   Cow::Owned(adjusted_parent)
 }
 
+#[cfg(feature = "animation")]
+struct StartingStyleContext<'a, 'b, 'c, 's> {
+  layers: &'a NodeStyleLayers,
+  directions: &'b [Option<StyleDeclaration>; 4],
+  matched: MatchedDeclarationsView<'a>,
+  declarations: &'c MatchResult<'b>,
+  animations: Option<&'c ElementAnimations<'s>>,
+  inherited_parent: &'c ComputedStyle,
+  is_document_root: bool,
+}
+
 impl BoxStyle {
   /// The fallback list of `style`'s font at `font_size`, shared across the render.
   pub(crate) fn fallback_list(
@@ -75,11 +86,182 @@ impl BoxStyle {
       .font_metrics()
   }
 
+  #[inline(always)]
+  fn resolve_line_height(style: &mut ComputedStyle, sizing: &SizingContext) {
+    if let LineHeight::Length(length) = &style.inherited_data.line_height
+      && !matches!(length, Length::Px(_))
+    {
+      style.inherited_data_mut().line_height =
+        LineHeight::Length(Length::Px(sizing.to_css(sizing.line_height)));
+    }
+  }
+
+  #[cfg(feature = "animation")]
+  #[inline(never)]
+  fn resolve_starting_style_transitions(
+    &self,
+    style: &mut ComputedStyle,
+    sizing: &mut SizingContext,
+    ctx: StartingStyleContext<'_, '_, '_, '_>,
+  ) -> crate::style::TransitionSpan {
+    let before_decls = Self::match_result(ctx.layers, ctx.directions, ctx.matched, true);
+    let (mut before, before_set) =
+      before_decls.cascade(ctx.inherited_parent, ctx.is_document_root, None);
+    let before_sizing = self.child_sizing(&before, self.cascade_sizing(), ctx.is_document_root);
+    Self::resolve_line_height(&mut before, &before_sizing);
+    before.make_computed(&before_sizing, &before_set);
+
+    let active_keyframes = ctx
+      .animations
+      .map(|animations| {
+        let rtl = style.inherited_data.direction == crate::style::Direction::Rtl;
+        let mut mask = PropertyMask::new();
+        for longhand in animations.longhands().iter() {
+          mask.insert(longhand.physical(rtl));
+        }
+        let mut important = PropertyMask::new();
+        for longhand in ctx.declarations.important_longhands().iter() {
+          important.insert(longhand.physical(rtl));
+        }
+        mask.difference(&important);
+        mask
+      })
+      .unwrap_or_default();
+    let hp0 = LonghandId::HIGH_PRIORITY[0];
+    let hp1 = LonghandId::HIGH_PRIORITY[1];
+    let is_high_priority = |longhand: LonghandId| {
+      hp0.contains(&longhand) || hp1.contains(&longhand) || longhand == LonghandId::LineHeight
+    };
+    let keyframes_touch_sizing = active_keyframes.intersects(&hp0)
+      || active_keyframes.intersects(&hp1)
+      || active_keyframes.contains(&LonghandId::LineHeight);
+
+    let (after, after_sizing) = if keyframes_touch_sizing {
+      let (mut after_base, after_set) =
+        ctx
+          .declarations
+          .cascade(ctx.inherited_parent, ctx.is_document_root, None);
+      let base_sizing = self.child_sizing(&after_base, self.cascade_sizing(), ctx.is_document_root);
+      Self::resolve_line_height(&mut after_base, &base_sizing);
+      after_base.make_computed(&base_sizing, &after_set);
+      (after_base, Some(base_sizing))
+    } else {
+      (style.clone(), None)
+    };
+    let pending = crate::style::collect_starting_transitions(
+      &before,
+      &after,
+      &active_keyframes,
+      after_sizing.as_ref().unwrap_or(sizing),
+    );
+    if pending.is_empty() {
+      return Default::default();
+    }
+
+    let live_backup = keyframes_touch_sizing.then(|| style.clone());
+
+    self.timed_window.sample_time(&self.resources, |time_ms| {
+      let now = time_ms as f32;
+      let mut applier = crate::style::TransitionApplier::new(&before, &after, time_ms);
+      let has_active_hp = pending
+        .iter()
+        .any(|entry| now < entry.total && is_high_priority(entry.longhand));
+      let mut applied_hp = false;
+
+      if has_active_hp {
+        let (base, base_set) =
+          ctx
+            .declarations
+            .cascade(ctx.inherited_parent, ctx.is_document_root, None);
+        let (mut working, working_set) = match ctx.animations {
+          Some(animations) => self.animated_style(
+            ctx.declarations,
+            base,
+            animations,
+            ctx.inherited_parent,
+            ctx.is_document_root,
+          ),
+          None => (base, base_set),
+        };
+        let raw_backup = working.clone();
+
+        for entry in pending.iter().filter(|e| hp0.contains(&e.longhand)) {
+          applied_hp |= applier.apply(
+            &mut working,
+            &raw_backup,
+            entry,
+            self.cascade_sizing(),
+            self.current_color(),
+          );
+        }
+
+        let phase1_sizing = self
+          .cascade_sizing()
+          .clone()
+          .with_color_scheme(self.used_color_scheme(&working));
+        for entry in pending.iter().filter(|e| hp1.contains(&e.longhand)) {
+          applied_hp |= applier.apply(
+            &mut working,
+            &raw_backup,
+            entry,
+            &phase1_sizing,
+            self.current_color(),
+          );
+        }
+
+        if pending.iter().any(|e| e.longhand == LonghandId::LineHeight) {
+          let lh_sizing = self.child_sizing(&working, self.cascade_sizing(), ctx.is_document_root);
+          let lh_color = self.child_current_color(&working, &lh_sizing);
+          for entry in pending
+            .iter()
+            .filter(|e| e.longhand == LonghandId::LineHeight)
+          {
+            applied_hp |= applier.apply(&mut working, &raw_backup, entry, &lh_sizing, lh_color);
+          }
+        }
+
+        // Release backup Rc handles before `make_computed`, which relies on `Rc::get_mut`.
+        drop(raw_backup);
+
+        if applied_hp {
+          let new_sizing = self.child_sizing(&working, self.cascade_sizing(), ctx.is_document_root);
+          Self::resolve_line_height(&mut working, &new_sizing);
+          working.make_computed(&new_sizing, &working_set);
+          *style = working;
+          *sizing = new_sizing;
+        }
+      } else {
+        let hp_sizing = after_sizing.as_ref().unwrap_or(sizing);
+        let after_color = self.child_current_color(&after, hp_sizing);
+        let restore_hp = live_backup.as_ref().unwrap_or(&after);
+        for entry in pending.iter().filter(|e| is_high_priority(e.longhand)) {
+          applier.apply(style, restore_hp, entry, hp_sizing, after_color);
+        }
+      }
+
+      let restore_normal = if applied_hp {
+        style.clone()
+      } else if let Some(live) = live_backup {
+        live
+      } else {
+        after.clone()
+      };
+      let normal_color = self.child_current_color(style, sizing);
+      for entry in pending.iter().filter(|e| !is_high_priority(e.longhand)) {
+        applier.apply(style, &restore_normal, entry, sizing, normal_color);
+      }
+
+      applier.finish()
+    })
+  }
+
   /// What applies to a child with `layers` that matched `matched`, in cascade order.
+  #[cfg_attr(feature = "animation", inline(never))]
   fn match_result<'a>(
     layers: &'a NodeStyleLayers,
     directions: &'a [Option<StyleDeclaration>; 4],
     matched: MatchedDeclarationsView<'a>,
+    #[cfg(feature = "animation")] include_starting_style: bool,
   ) -> MatchResult<'a> {
     // A matched rule keeps one identity across its normal and important blocks, after the
     // identities of the blocks that are no stylesheet's rule.
@@ -121,6 +303,10 @@ impl BoxStyle {
       (CascadeOrigin::AuthorImportant, true),
     ] {
       for matched in matched.blocks(important) {
+        #[cfg(feature = "animation")]
+        if !include_starting_style && matched.starting_style {
+          continue;
+        }
         result.extend_block(
           matched.block,
           source(
@@ -247,9 +433,14 @@ impl BoxStyle {
       self.resolve_uncached_child_style(&layers, matched, is_document_root);
     let resolved = Rc::new(resolved);
 
-    // A style an animation or a query container decided holds for this box alone.
+    // A style an animation, starting-style transition, or query container decided holds for this box alone.
+    #[cfg(feature = "animation")]
+    let has_starting = matched.has_starting_style();
+    #[cfg(not(feature = "animation"))]
+    let has_starting = false;
     if let (Some(cache), Some(key)) = (&mut cache, key)
       && resolved.style.misc1_data.animation_name.is_empty()
+      && !has_starting
       && !resolved.cascade_sizing().container_read.get()
     {
       cache.insert(
@@ -286,7 +477,13 @@ impl BoxStyle {
     let parent_read = self.cascade_sizing().container_read.take();
 
     let directions = layers.direction.declarations();
-    let declarations = Self::match_result(layers, &directions, matched);
+    let declarations = Self::match_result(
+      layers,
+      &directions,
+      matched,
+      #[cfg(feature = "animation")]
+      false,
+    );
     let inherited_parent = self.inherited_style();
     let (mut base, set) = declarations.cascade(&inherited_parent, is_document_root, None);
     let animations = declarations.may_animate().then(|| {
@@ -304,31 +501,50 @@ impl BoxStyle {
         &base_sizing,
       )
     });
-    let (mut style, set) = match animations.flatten() {
+    let animations = animations.flatten();
+    let (mut style, set) = match animations.as_ref() {
       Some(animations) => self.animated_style(
         &declarations,
         base,
-        &animations,
+        animations,
         &inherited_parent,
         is_document_root,
       ),
       None => (base, set),
     };
+    #[cfg(feature = "animation")]
+    let mut sizing = self.child_sizing(&style, self.cascade_sizing(), is_document_root);
+    #[cfg(not(feature = "animation"))]
     let sizing = self.child_sizing(&style, self.cascade_sizing(), is_document_root);
 
     // `sizing` makes the element's own line height the `lh` basis, against which its specified
     // line height would resolve again.
-    if let LineHeight::Length(length) = &style.inherited_data.line_height
-      && !matches!(length, Length::Px(_))
-    {
-      style.inherited_data_mut().line_height =
-        LineHeight::Length(Length::Px(sizing.to_css(sizing.line_height)));
-    }
+    Self::resolve_line_height(&mut style, &sizing);
     style.make_computed(&sizing, &set);
-    self.resources.charge_style_lists(&style, &inherited_parent);
+    #[cfg(feature = "animation")]
+    let transition_span = if matched.has_starting_style()
+      && crate::style::has_active_transition_spec(&style, &sizing)
+    {
+      self.resolve_starting_style_transitions(
+        &mut style,
+        &mut sizing,
+        StartingStyleContext {
+          layers,
+          directions: &directions,
+          matched,
+          declarations: &declarations,
+          animations: animations.as_ref(),
+          inherited_parent: &inherited_parent,
+          is_document_root,
+        },
+      )
+    } else {
+      Default::default()
+    };
     if self.cascade_sizing().container_read.replace(parent_read) {
       sizing.container_read.set(true);
     }
+    self.resources.charge_style_lists(&style, &inherited_parent);
     let current_color = style.inherited_data.color.resolve(self.current_color());
 
     // Blink's `Color::ApplyValue`: `currentColor` in a colour function of `color` is the parent's
@@ -340,6 +556,10 @@ impl BoxStyle {
       });
     }
     let resolved = ResolvedStyle::new(self, style, sizing, current_color);
+    #[cfg(all(feature = "animation", feature = "timeline"))]
+    let resolved = resolved.with_transition_span(transition_span);
+    #[cfg(all(feature = "animation", not(feature = "timeline")))]
+    let () = transition_span;
 
     (resolved, declarations.inherits_explicitly())
   }

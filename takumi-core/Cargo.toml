@@ -70,7 +70,7 @@ workspace = true
 optional = true
 
 [features]
-default = ["woff2", "woff", "svg-raster", "image-decoding", "timeline"]
+default = ["woff2", "woff", "svg-raster", "image-decoding", "timeline", "animation"]
 image-decoding = ["png", "jpeg", "webp", "gif"]
 png = ["dep:fdeflate"]
 jpeg = []
@@ -103,6 +103,8 @@ fragmentation = []
 css-catalog = []
 # Timed subtrees (`data-start` and `data-duration`) for multi-scene films and animations.
 timeline = []
+# CSS entry transitions (`@starting-style`, `transition*`) and `clip-path: inset()` interpolation.
+animation = []
 
 [build-dependencies.serde_json]
 workspace = true

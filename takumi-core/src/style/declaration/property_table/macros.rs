@@ -41,9 +41,10 @@ macro_rules! define_style {
   // Blink's `ParserModeOverridingScope`.
   (@mode $input:ident, $forced:ident) => { &mut ParseMode::$forced.parser($input) };
   (@mode $input:ident) => { $input };
-  (@builder $name:ident, $ty:ty, manual) => {};
-  (@builder $name:ident, $ty:ty) => {
+  (@builder $(#[$cfg:meta])* $name:ident, $ty:ty, manual) => {};
+  (@builder $(#[$cfg:meta])* $name:ident, $ty:ty) => {
     paste! {
+      $(#[$cfg])*
       /// Returns a declaration for this property.
       pub fn $name(value: $ty) -> Self {
         Self::[<$name:camel>](value)
@@ -111,6 +112,7 @@ macro_rules! define_style {
         $(#[doc = $group_doc:literal])*
         $group:ident: $group_ty:ident $([$inherit:ident])? {
           $(
+            $(#[$longhand_cfg:meta])*
             $longhand:ident: $longhand_ty:ty
               $(where alias = $alias:literal)?
               $(where priority = $priority:ident)?
@@ -140,6 +142,7 @@ macro_rules! define_style {
     }
     shorthands {
       $(
+        $(#[$shorthand_cfg:meta])*
         $shorthand:ident: $shorthand_ty:ty
           $(where alias = $shorthand_alias:literal)?
           $(where parse = $shorthand_parse:path)?
@@ -159,6 +162,7 @@ macro_rules! define_style {
       #[non_exhaustive]
       pub(crate) enum LonghandId {
         $($(
+          $(#[$longhand_cfg])*
           #[doc = concat!("The `", stringify!($longhand), "` longhand.")]
           [<$longhand:camel>],
         )*)*
@@ -169,50 +173,50 @@ macro_rules! define_style {
       }
 
       impl LonghandId {
-        pub(crate) const COUNT: usize = [$($(Self::[<$longhand:camel>],)*)* $(Self::[<$transient:camel>],)*].len();
+        pub(crate) const COUNT: usize = [$($($(#[$longhand_cfg])* Self::[<$longhand:camel>],)*)* $(Self::[<$transient:camel>],)*].len();
 
         pub(in crate::style) const ALL: [Self; Self::COUNT] = [
-          $($(Self::[<$longhand:camel>],)*)*
+          $($($(#[$longhand_cfg])* Self::[<$longhand:camel>],)*)*
           $(Self::[<$transient:camel>],)*
         ];
 
         pub(in crate::style) const SNAKE_NAMES: [&'static str; Self::COUNT] = [
-          $($(stringify!($longhand),)*)*
+          $($($(#[$longhand_cfg])* stringify!($longhand),)*)*
           $(stringify!($transient),)*
         ];
 
         /// Whether each longhand inherits, which decides what `unset` resets it to.
         pub(in crate::style) const INHERITED: [bool; Self::COUNT] = [
-          $($({ let _ = stringify!($longhand); $group_ty::INHERITED },)*)*
+          $($($(#[$longhand_cfg])* { let _ = stringify!($longhand); $group_ty::INHERITED },)*)*
           $({ let _ = stringify!($transient); false },)*
         ];
 
         const GROUP_OF: [Option<GroupId>; Self::COUNT] = [
-          $($({ let _ = stringify!($longhand); Some(GroupId::[<$group:camel>]) },)*)*
+          $($($(#[$longhand_cfg])* { let _ = stringify!($longhand); Some(GroupId::[<$group:camel>]) },)*)*
           $({ let _ = stringify!($transient); None },)*
         ];
 
         #[cfg(feature = "css-catalog")]
         pub(in crate::style) const GROUP_NAMES: [Option<&'static str>; Self::COUNT] = [
-          $($({ let _ = stringify!($longhand); Some(stringify!($group)) },)*)*
+          $($($(#[$longhand_cfg])* { let _ = stringify!($longhand); Some(stringify!($group)) },)*)*
           $({ let _ = stringify!($transient); None },)*
         ];
 
         #[cfg(feature = "css-catalog")]
         pub(in crate::style) const NOTES: [Option<&'static str>; Self::COUNT] = [
-          $($({ let _ = stringify!($longhand); define_style!(@opt_str $($longhand_note)?) },)*)*
+          $($($(#[$longhand_cfg])* { let _ = stringify!($longhand); define_style!(@opt_str $($longhand_note)?) },)*)*
           $({ let _ = stringify!($transient); None },)*
         ];
 
         #[cfg(feature = "css-catalog")]
         pub(in crate::style) const EXAMPLES: [Option<&'static str>; Self::COUNT] = [
-          $($({ let _ = stringify!($longhand); define_style!(@opt_str $($longhand_example)?) },)*)*
+          $($($(#[$longhand_cfg])* { let _ = stringify!($longhand); define_style!(@opt_str $($longhand_example)?) },)*)*
           $({ let _ = stringify!($transient); None },)*
         ];
 
         #[cfg(feature = "css-catalog")]
         pub(in crate::style) const LOGICAL_LTR_RTL: [Option<(Self, Self)>; Self::COUNT] = [
-          $($({ let _ = stringify!($longhand); None },)*)*
+          $($($(#[$longhand_cfg])* { let _ = stringify!($longhand); None },)*)*
           $({
             let _ = stringify!($transient);
             Some((Self::[<$transient_ltr:camel>], Self::[<$transient_rtl:camel>]))
@@ -222,7 +226,7 @@ macro_rules! define_style {
         #[cfg(feature = "css-catalog")]
         pub(in crate::style) fn initial_css_value(self) -> String {
           match self {
-            $($(Self::[<$longhand:camel>] => {
+            $($($(#[$longhand_cfg])* Self::[<$longhand:camel>] => {
               define_style!(
                 @initial_css $longhand_ty;
                 [$($longhand_initial)?];
@@ -237,7 +241,12 @@ macro_rules! define_style {
         /// The two cascade phases that run before the remaining longhands.
         pub(crate) const HIGH_PRIORITY: [PropertyMask; 2] = {
           let mut phases = [PropertyMask::new(); 2];
-          $($($(phases[define_style!(@priority $priority)].insert(LonghandId::[<$longhand:camel>]);)?)*)*
+          $($(
+            $(#[$longhand_cfg])*
+            {
+              $(phases[define_style!(@priority $priority)].insert(LonghandId::[<$longhand:camel>]);)?
+            }
+          )*)*
           phases
         };
 
@@ -245,6 +254,7 @@ macro_rules! define_style {
         pub(in crate::style) const DISCRETE: PropertyMask = {
           let mut mask = PropertyMask::new();
           $($(
+            $(#[$longhand_cfg])*
             if <$longhand_ty as ComputedValue>::IS_DISCRETE {
               mask.insert(LonghandId::[<$longhand:camel>]);
             }
@@ -259,6 +269,7 @@ macro_rules! define_style {
           const AFFECTED: PropertyMask = {
             let mut mask = PropertyMask::new();
             $($(
+              $(#[$longhand_cfg])*
               if !matches!(
                 LonghandId::[<$longhand:camel>],
                 LonghandId::Direction | LonghandId::UnicodeBidi
@@ -313,7 +324,7 @@ macro_rules! define_style {
         #[cfg(test)]
         pub(in crate::style::declaration) fn debug_expected_type_id(self) -> std::any::TypeId {
           match self {
-            $($(Self::[<$longhand:camel>] => std::any::TypeId::of::<$longhand_ty>(),)*)*
+            $($($(#[$longhand_cfg])* Self::[<$longhand:camel>] => std::any::TypeId::of::<$longhand_ty>(),)*)*
             $(Self::[<$transient:camel>] => std::any::TypeId::of::<$transient_ty>(),)*
           }
         }
@@ -321,7 +332,7 @@ macro_rules! define_style {
         #[cfg(test)]
         pub(in crate::style::declaration) fn default_declaration(self) -> StyleDeclaration {
           match self {
-            $($(Self::[<$longhand:camel>] => {
+            $($($(#[$longhand_cfg])* Self::[<$longhand:camel>] => {
               StyleDeclaration::[<$longhand:camel>](define_style!(@default $($longhand_default)?))
             })*)*
             $(Self::[<$transient:camel>] => {
@@ -337,6 +348,7 @@ macro_rules! define_style {
       #[non_exhaustive]
       pub(crate) enum ShorthandId {
         $(
+          $(#[$shorthand_cfg])*
           #[doc = concat!("The `", stringify!($shorthand), "` shorthand.")]
           [<$shorthand:camel>],
         )*
@@ -358,11 +370,12 @@ macro_rules! define_style {
           type Parse = for<'i> fn(&mut ValueParser<'_, 'i>) -> ParseResult<'i, StyleDeclaration>;
           const PARSERS: &[Parse] = &[
             $($(
-              |input| define_style!(
+              $(#[$longhand_cfg])*
+              (|input| define_style!(
                 @parse $longhand_ty,
                 define_style!(@mode input $(, $longhand_mode)?)
                 $(, $longhand_parse)?
-              ).map(StyleDeclaration::[<$longhand:camel>]),
+              ).map(StyleDeclaration::[<$longhand:camel>])),
             )*)*
             $(
               |input| <$transient_ty as FromCss>::from_css_in(input)
@@ -373,18 +386,18 @@ macro_rules! define_style {
         }
 
         pub(in crate::style) const EXPECT_INFO: [(CssExpectedMessage, &'static [&'static str]); Self::COUNT] = [
-          $($((<$longhand_ty as FromCss>::EXPECT_MESSAGE, <$longhand_ty as FromCss>::VALID_TOKENS),)*)*
+          $($($(#[$longhand_cfg])* (<$longhand_ty as FromCss>::EXPECT_MESSAGE, <$longhand_ty as FromCss>::VALID_TOKENS),)*)*
           $((<$transient_ty as FromCss>::EXPECT_MESSAGE, <$transient_ty as FromCss>::VALID_TOKENS),)*
         ];
       }
 
       impl ShorthandId {
         const SINGLE_TARGET: [Option<LonghandId>; Self::EXPECT_INFO.len()] = [
-          $(define_style!(@single_target $(|$value|)? [$($target $(: $($field).+)? $(= $argument)?),+]),)*
+          $($(#[$shorthand_cfg])* define_style!(@single_target $(|$value|)? [$($target $(: $($field).+)? $(= $argument)?),+]),)*
         ];
 
         const IS_BORDER: [bool; Self::EXPECT_INFO.len()] = [
-          $(define_style!(@is_border $(|$value|)? [$($target $(: $($field).+)? $(= $argument)?),+]),)*
+          $($(#[$shorthand_cfg])* define_style!(@is_border $(|$value|)? [$($target $(: $($field).+)? $(= $argument)?),+]),)*
         ];
 
         #[inline(never)]
@@ -404,6 +417,7 @@ macro_rules! define_style {
           type Parse = for<'i> fn(&mut ValueParser<'_, 'i>, &mut ParsedDeclarations) -> ParseResult<'i, ()>;
           const PARSERS: &[Parse] = &[
             $(
+              $(#[$shorthand_cfg])*
               define_style!(
                 @parse_other_fn [<push_ $shorthand>], $shorthand_ty, [$($shorthand_parse)?],
                 $(|$value|)? [$($target $(: $($field).+)? $(= $argument)?),+]
@@ -423,6 +437,7 @@ macro_rules! define_style {
           let border = <Border as FromCss>::from_css_in(input)?;
           match self {
             $(
+              $(#[$shorthand_cfg])*
               Self::[<$shorthand:camel>] => define_style!(
                 @push_border [<push_ $shorthand>], border, target,
                 $(|$value|)? [$($target $(: $($field).+)? $(= $argument)?),+]
@@ -433,21 +448,21 @@ macro_rules! define_style {
         }
 
         pub(in crate::style) const EXPECT_INFO: [(CssExpectedMessage, &'static [&'static str]);
-          [$(Self::[<$shorthand:camel>]),*].len()] = [
-          $((<$shorthand_ty as FromCss>::EXPECT_MESSAGE, <$shorthand_ty as FromCss>::VALID_TOKENS),)*
+          [$($(#[$shorthand_cfg])* Self::[<$shorthand:camel>]),*].len()] = [
+          $($(#[$shorthand_cfg])* (<$shorthand_ty as FromCss>::EXPECT_MESSAGE, <$shorthand_ty as FromCss>::VALID_TOKENS),)*
         ];
 
         pub(in crate::style) const SNAKE_NAMES: [&'static str; Self::EXPECT_INFO.len()] =
-          [$(stringify!($shorthand),)*];
+          [$($(#[$shorthand_cfg])* stringify!($shorthand),)*];
 
         #[cfg(feature = "css-catalog")]
         pub(in crate::style) const NOTES: [Option<&'static str>; Self::EXPECT_INFO.len()] = [
-          $({ let _ = stringify!($shorthand); define_style!(@opt_str $($shorthand_note)?) },)*
+          $($(#[$shorthand_cfg])* { let _ = stringify!($shorthand); define_style!(@opt_str $($shorthand_note)?) },)*
         ];
 
         #[cfg(feature = "css-catalog")]
         pub(in crate::style) const EXAMPLES: [Option<&'static str>; Self::EXPECT_INFO.len()] = [
-          $({ let _ = stringify!($shorthand); define_style!(@opt_str $($shorthand_example)?) },)*
+          $($(#[$shorthand_cfg])* { let _ = stringify!($shorthand); define_style!(@opt_str $($shorthand_example)?) },)*
         ];
 
         /// The property's CSS name, e.g. `border-radius`.
@@ -470,9 +485,9 @@ macro_rules! define_style {
         }
 
         pub(in crate::style) const NAMED: &[Self] = &[
-          $($(Self::Longhand(LonghandId::[<$longhand:camel>]),)*)*
+          $($($(#[$longhand_cfg])* Self::Longhand(LonghandId::[<$longhand:camel>]),)*)*
           $(Self::Longhand(LonghandId::[<$transient:camel>]),)*
-          $(Self::Shorthand(ShorthandId::[<$shorthand:camel>]),)*
+          $($(#[$shorthand_cfg])* Self::Shorthand(ShorthandId::[<$shorthand:camel>]),)*
           Self::All,
         ];
 
@@ -489,7 +504,7 @@ macro_rules! define_style {
             Self::Longhand(property) => [property].into_iter().collect(),
             Self::Shorthand(property) => {
               const TARGETS: &[PropertyMask] = &[
-                $(PropertyMask::from_longhands(&[$(LonghandId::$target),+]),)*
+                $($(#[$shorthand_cfg])* PropertyMask::from_longhands(&[$(LonghandId::$target),+]),)*
               ];
               TARGETS[property as usize]
             }
@@ -500,6 +515,7 @@ macro_rules! define_style {
 
       impl Style {
         $($(
+          $(#[$longhand_cfg])*
           #[doc = concat!("Sets `", stringify!($longhand), "`.")]
           pub fn $longhand(self, value: impl Into<$longhand_ty>) -> Self {
             self.with(StyleDeclaration::[<$longhand:camel>](value.into()))
@@ -514,11 +530,13 @@ macro_rules! define_style {
         )*
 
         $(
+          $(#[$shorthand_cfg])*
           #[doc = concat!("Sets `", stringify!($shorthand), "`, expanded and appended in source order.")]
           pub fn $shorthand(self, value: impl Into<$shorthand_ty>) -> Self {
             self.with_declarations(StyleDeclaration::[<expand_ $shorthand>](value.into()), false)
           }
 
+          $(#[$shorthand_cfg])*
           /// Returns a new style with this shorthand expanded and appended in source order.
           #[deprecated(note = "use the method of the same name without the `with_` prefix")]
           pub fn [<with_ $shorthand>](self, value: $shorthand_ty) -> Self {
@@ -532,6 +550,7 @@ macro_rules! define_style {
         #[derive(Clone, Debug, PartialEq)]
         pub struct $group_ty {
           $(
+            $(#[$longhand_cfg])*
             #[doc = concat!("Computed `", stringify!($longhand), "` value.")]
             pub $longhand: $longhand_ty,
           )*
@@ -540,7 +559,7 @@ macro_rules! define_style {
         impl Default for $group_ty {
           fn default() -> Self {
             Self {
-              $($longhand: define_style!(@default $($longhand_default)?),)*
+              $($(#[$longhand_cfg])* $longhand: define_style!(@default $($longhand_default)?),)*
             }
           }
         }
@@ -550,7 +569,14 @@ macro_rules! define_style {
           const INHERITED: bool = define_style!(@inherited $($inherit)?);
 
           fn list_bytes(&self, held: &mut $crate::style::Holds) -> usize {
-            0 $(+ self.$longhand.list_bytes(held))*
+            let mut total = 0;
+            $(
+              $(#[$longhand_cfg])*
+              {
+                total += self.$longhand.list_bytes(held);
+              }
+            )*
+            total
           }
         }
       )*
@@ -608,10 +634,19 @@ macro_rules! define_style {
           })*
         }
 
+        /// Whether `self` and `other` still share the storage group for `property`.
+        #[cfg(feature = "animation")]
+        pub(in crate::style) fn shares_group(&self, other: &Self, property: LonghandId) -> bool {
+          match LonghandId::GROUP_OF[property.index()] {
+            $(Some(GroupId::[<$group:camel>]) => Rc::ptr_eq(&self.$group, &other.$group),)*
+            None => true,
+          }
+        }
+
         /// `property`'s value, `None` for a logical-axis longhand, which has no field of its own.
         pub(in crate::style) fn value(&self, property: LonghandId) -> Option<PropertyRef<'_>> {
           Some(match property {
-            $($(LonghandId::[<$longhand:camel>] => {
+            $($($(#[$longhand_cfg])* LonghandId::[<$longhand:camel>] => {
               // SAFETY: `self.$group.$longhand` is the field defined for this `LonghandId`.
               unsafe { PropertyRef::from_field(property, &self.$group.$longhand) }
             })*)*
@@ -654,6 +689,11 @@ macro_rules! define_style {
                 );
               }
             )?)*)*
+            #[cfg(feature = "animation")]
+            LonghandId::Display => {
+              self.base_data_mut().display =
+                from.base_data.display.interpolate(to.base_data.display, at.progress);
+            }
             _ if LonghandId::DISCRETE.contains(&property) => {
               let source = if at.progress >= 0.5 { to } else { from };
               self.copy_value(property, source.value(property));
@@ -672,7 +712,7 @@ macro_rules! define_style {
         /// Brings an interpolated value back into the range of `property`.
         pub(in crate::style) fn clamp_interpolated(&mut self, property: LonghandId) {
           match property {
-            $($(LonghandId::[<$longhand:camel>] => {
+            $($($(#[$longhand_cfg])* LonghandId::[<$longhand:camel>] => {
               define_style!(@clamp_interpolated self.[<$group _mut>]().$longhand $(, $longhand_non_negative)?);
             })*)*
             $(LonghandId::[<$transient:camel>] => {})*
@@ -715,7 +755,7 @@ macro_rules! define_style {
           #[inline(never)]
           fn field_mut(&mut self, property: LonghandId) -> PropertyMut<'_> {
             match property {
-              $(LonghandId::[<$longhand:camel>] => {
+              $($(#[$longhand_cfg])* LonghandId::[<$longhand:camel>] => {
                 // SAFETY: `self.$longhand` is the field defined for this `LonghandId`.
                 unsafe { PropertyMut::from_field(property, &mut self.$longhand) }
               })*
@@ -731,6 +771,7 @@ macro_rules! define_style {
       #[non_exhaustive]
       pub enum StyleDeclaration {
         $($(
+          $(#[$longhand_cfg])*
           /// An explicit specified value for a non-shorthand property.
           [<$longhand:camel>]($longhand_ty),
         )*)*
@@ -753,7 +794,7 @@ macro_rules! define_style {
       impl Clone for StyleDeclaration {
         fn clone(&self) -> Self {
           match self {
-            $($(Self::[<$longhand:camel>](value) => Self::[<$longhand:camel>](clone_value(value)),)*)*
+            $($($(#[$longhand_cfg])* Self::[<$longhand:camel>](value) => Self::[<$longhand:camel>](clone_value(value)),)*)*
             $(Self::[<$transient:camel>](value) => Self::[<$transient:camel>](clone_value(value)),)*
             Self::CustomProperty(name, value) => {
               Self::CustomProperty(clone_owned(name), clone_owned(value))
@@ -844,7 +885,7 @@ macro_rules! define_style {
         /// Whether its value is of a type that can hold memory of its own.
         pub(super) fn owns_heap(&self) -> bool {
           match self {
-            $($(Self::[<$longhand:camel>](_) => needs_drop::<$longhand_ty>(),)*)*
+            $($($(#[$longhand_cfg])* Self::[<$longhand:camel>](_) => needs_drop::<$longhand_ty>(),)*)*
             $(Self::[<$transient:camel>](_) => needs_drop::<$transient_ty>(),)*
             _ => false,
           }
@@ -854,6 +895,7 @@ macro_rules! define_style {
         pub(super) fn restrict_to_range(&mut self) -> bool {
           match self {
             $($(
+              $(#[$longhand_cfg])*
               Self::[<$longhand:camel>](_value) => {
                 define_style!(@restrict _value $(, $longhand_non_negative)?)
               }
@@ -868,7 +910,7 @@ macro_rules! define_style {
         }
 
         $($(
-          define_style!(@builder $longhand, $longhand_ty $(, $longhand_builder)?);
+          define_style!(@builder $(#[$longhand_cfg])* $longhand, $longhand_ty $(, $longhand_builder)?);
         )*)*
 
         $(
@@ -879,11 +921,13 @@ macro_rules! define_style {
         )*
 
         $(
+          $(#[$shorthand_cfg])*
           fn [<push_ $shorthand>](value: $shorthand_ty, target: &mut ParsedDeclarations) {
             $(let $value = value; $($($setup)*)?)?
             expand_shorthand!(value, target, [$($target $(: $($field).+)? $(= $argument)?),+]);
           }
 
+          $(#[$shorthand_cfg])*
           /// The longhand declarations this shorthand value expands into.
           pub(crate) fn [<expand_ $shorthand>](value: $shorthand_ty) -> ParsedDeclarations {
             let mut target = ParsedDeclarations::new();
@@ -895,7 +939,7 @@ macro_rules! define_style {
         /// The value it sets its longhand to, when it has one of the longhand's type.
         pub(in crate::style) fn value(&self) -> Option<PropertyRef<'_>> {
           Some(match self {
-            $($(Self::[<$longhand:camel>](value) => {
+            $($($(#[$longhand_cfg])* Self::[<$longhand:camel>](value) => {
               // SAFETY: `value` is the inner field of the declaration variant for this `LonghandId`.
               unsafe { PropertyRef::from_field(LonghandId::[<$longhand:camel>], value) }
             })*)*
@@ -910,7 +954,7 @@ macro_rules! define_style {
         /// The longhand this declaration targets.
         pub(crate) fn longhand_id(&self) -> LonghandId {
           match self {
-            $($(Self::[<$longhand:camel>](..) => LonghandId::[<$longhand:camel>],)*)*
+            $($($(#[$longhand_cfg])* Self::[<$longhand:camel>](..) => LonghandId::[<$longhand:camel>],)*)*
             $(Self::[<$transient:camel>](..) => LonghandId::[<$transient:camel>],)*
             Self::CustomProperty(..) | Self::Deferred(..) | Self::VarRef(..) | Self::All(..) => {
               unreachable!("custom, deferred and `all` declarations do not map to a single longhand")
@@ -955,6 +999,7 @@ macro_rules! define_style {
         fn to_css<W: fmt::Write>(&self, dest: &mut W) -> fmt::Result {
           match self {
             $($(
+              $(#[$longhand_cfg])*
               Self::[<$longhand:camel>](value) => {
                 dest.write_str(LonghandId::[<$longhand:camel>].css_name())?;
                 dest.write_str(": ")?;

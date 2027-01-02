@@ -1,3 +1,5 @@
+#[cfg(all(feature = "animation", feature = "timeline"))]
+use std::num::NonZeroU32;
 use std::{cell::RefCell, collections::HashMap, ops::Deref, rc::Rc, sync::Arc};
 
 use typed_builder::TypedBuilder;
@@ -121,6 +123,9 @@ pub struct ResolvedStyle {
   sizing: SizingContext,
   /// Its font, which most boxes share with their parent. A root's is `None` until a box asks.
   font: Option<Rc<Font>>,
+  /// Local `[start_ms, end_ms]` span of active `@starting-style` transitions on this box.
+  #[cfg(all(feature = "animation", feature = "timeline"))]
+  transition_span: Option<(u32, NonZeroU32)>,
 }
 
 impl ResolvedStyle {
@@ -148,6 +153,8 @@ impl ResolvedStyle {
       style,
       sizing,
       font: Some(font),
+      #[cfg(all(feature = "animation", feature = "timeline"))]
+      transition_span: None,
     }
   }
 
@@ -170,6 +177,29 @@ impl ResolvedStyle {
 
   /// Timeline spans of the CSS animations on this style whose `@keyframes` rules resolve against
   /// the document stylesheet (and theme keyframes) for this box's viewport.
+  #[cfg(all(feature = "animation", feature = "timeline"))]
+  pub(crate) fn with_transition_span(mut self, span: Option<(u32, NonZeroU32)>) -> Self {
+    self.transition_span = span;
+    self
+  }
+
+  /// Timeline spans of the CSS animations and entry transitions on this style.
+  #[cfg(all(feature = "animation", feature = "timeline"))]
+  pub fn animation_spans(&self) -> impl Iterator<Item = AnimationSpan> + '_ {
+    let keyframes = resolved_animation_spans(&self.style, &self.resources.stylesheet, &self.sizing);
+    let transition = self
+      .transition_span
+      .map(|(start_ms, end_ms)| AnimationSpan::Finite {
+        start_ms: u64::from(start_ms),
+        end_ms: u64::from(end_ms.get()),
+      })
+      .into_iter();
+    keyframes.chain(transition)
+  }
+
+  /// Timeline spans of the CSS animations on this style whose `@keyframes` rules resolve against
+  /// the document stylesheet (and theme keyframes) for this box's viewport.
+  #[cfg(not(all(feature = "animation", feature = "timeline")))]
   pub fn animation_spans(&self) -> impl Iterator<Item = AnimationSpan> + '_ {
     resolved_animation_spans(&self.style, &self.resources.stylesheet, &self.sizing)
   }
@@ -270,6 +300,8 @@ impl BoxStyle {
         sizing,
         style: ComputedStyle::default(),
         font: None,
+        #[cfg(all(feature = "animation", feature = "timeline"))]
+        transition_span: None,
       }),
       text_decorations: AppliedTextDecorations::default(),
       collapsed_borders: false,
@@ -562,6 +594,8 @@ impl BoxStyle {
         sizing: parent.sizing.clone(),
         style: ComputedStyle::for_anonymous(&parent.style, &parent.sizing),
         font: parent.font.clone(),
+        #[cfg(all(feature = "animation", feature = "timeline"))]
+        transition_span: None,
       }),
       text_decorations: parent.text_decorations.clone(),
       collapsed_borders: parent.collapsed_borders,

@@ -349,6 +349,15 @@ impl LonghandId {
     PropertyId::Shorthand(ShorthandId::Animation).target_longhands()
   }
 
+  /// Physical longhands that can participate in CSS transitions (`transition-property: all`).
+  #[cfg(feature = "animation")]
+  pub(crate) fn transitionable() -> PropertyMask {
+    let mut mask = Self::affected_by_all();
+    mask.difference(&Self::animation());
+    mask.difference(&PropertyId::Shorthand(ShorthandId::Transition).target_longhands());
+    mask
+  }
+
   /// The property's CSS name, e.g. `-webkit-text-fill-color`.
   pub(crate) fn css_name(self) -> &'static str {
     static NAMES: OnceLock<Box<[Box<str>]>> = OnceLock::new();

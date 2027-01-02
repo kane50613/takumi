@@ -3,8 +3,8 @@ use std::fmt;
 use cssparser::Parser;
 
 use crate::style::{
-  ComputedValue, FromCss, Holds, Length, NonNegative, ParseResult, SizingContext, ToCss,
-  ValueParser, parse_calc_number_expression,
+  ComputedValue, FromCss, Holds, InterpolationContext, Length, NonNegative, ParseResult,
+  SizingContext, ToCss, ValueParser, lerp, parse_calc_number_expression,
 };
 
 /// Represents a line height value.
@@ -107,10 +107,21 @@ impl ComputedValue for LineHeight {
     }
   }
 
+  const IS_DISCRETE: bool = false;
+
   fn list_bytes(&self, held: &mut Holds) -> usize {
     match self {
       Self::Length(length) => length.list_bytes(held),
       Self::Normal | Self::Unitless(_) => 0,
+    }
+  }
+
+  fn between(from: &Self, to: &Self, at: &InterpolationContext<'_>) -> Self {
+    match (from, to) {
+      (Self::Normal, Self::Normal) => Self::Normal,
+      (Self::Unitless(from), Self::Unitless(to)) => Self::Unitless(lerp(*from, *to, at.progress)),
+      (Self::Length(from), Self::Length(to)) => Self::Length(at.between(from, to)),
+      _ => at.discrete(from, to),
     }
   }
 }

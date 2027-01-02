@@ -43,9 +43,6 @@ const SHARED_SILENT_VALUES: &[&str] = &[
 macro_rules! define_unsupported_properties {
   (
     inert_prefixes: [ $($inert_prefix:literal),* $(,)? ],
-    inert_prefix_hints: [
-      $( $inert_ph_name:literal => ($inert_ph_nearest:literal, $inert_ph_note:literal) ),* $(,)?
-    ],
     inert: [
       $( $inert_name:literal $( => ($inert_nearest:literal, $inert_note:literal) )? ),* $(,)?
     ],
@@ -73,13 +70,6 @@ macro_rules! define_unsupported_properties {
 
     #[cfg(feature = "css-catalog")]
     pub(in crate::style) const UNSUPPORTED_HINTS: &[UnsupportedHint] = &[
-      $(
-        UnsupportedHint {
-          name: $inert_ph_name,
-          nearest: $inert_ph_nearest,
-          note: $inert_ph_note,
-        },
-      )*
       $($(
         UnsupportedHint {
           name: $inert_name,
@@ -108,31 +98,8 @@ macro_rules! define_unsupported_properties {
 define_unsupported_properties! {
   // `scroll-` leaves out `scrollbar-gutter` and `scrollbar-width`, which change layout.
   inert_prefixes: [
-    "transition",
     "scroll-",
     "overscroll-behavior",
-  ],
-  inert_prefix_hints: [
-    "transition" => (
-      "@keyframes + animation",
-      "Ignored silently (no warning). Use @keyframes and animation for animated images or video."
-    ),
-    "transition-delay" => (
-      "animation-delay",
-      "Ignored silently (no warning). Use @keyframes and animation for animated output."
-    ),
-    "transition-duration" => (
-      "animation-duration",
-      "Ignored silently (no warning). Use @keyframes and animation for animated output."
-    ),
-    "transition-property" => (
-      "@keyframes + animation",
-      "Ignored silently (no warning). Use @keyframes and animation for animated output."
-    ),
-    "transition-timing-function" => (
-      "animation-timing-function",
-      "Ignored silently (no warning). Use @keyframes and animation for animated output."
-    ),
   ],
   // Sorted alphabetically for binary search.
   inert: [
@@ -323,6 +290,10 @@ pub(super) fn lookup_known_property(name: &str) -> Option<&'static KnownProperty
 
 /// Classifies an unsupported kebab-case CSS property name.
 pub(crate) fn classify_unsupported_property(name: &str) -> UnsupportedKind {
+  #[cfg(not(feature = "animation"))]
+  if starts_with_ignore_ascii_case(name, "transition") {
+    return UnsupportedKind::Inert;
+  }
   if INERT_PREFIXES
     .iter()
     .any(|prefix| starts_with_ignore_ascii_case(name, prefix))

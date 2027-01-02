@@ -6,6 +6,12 @@ pub(super) mod computed_style;
 mod custom_properties;
 mod hash_trie;
 mod interpolation;
+#[cfg(feature = "animation")]
+mod transition;
+#[cfg(feature = "animation")]
+pub(crate) use transition::{
+  TransitionApplier, TransitionSpan, collect_starting_transitions, has_active_transition_spec,
+};
 mod matched_style_cache;
 mod origin;
 mod stamp;

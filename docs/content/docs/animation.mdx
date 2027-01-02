@@ -4,7 +4,7 @@ searchTitle: CSS animation to GIF, WebP, APNG, or video
 description: Render CSS keyframes as an animated image, a single frame, a contact sheet, or video.
 ---
 
-Write CSS `@keyframes` in a `<style>` tag, then render with the [CLI](/docs/cli/images#animations-and-video) or `renderAnimation()` in JavaScript. CSS `transition` has no effect.
+Write CSS `@keyframes`, or a [`transition`](#starting-style) for how an element enters, in a `<style>` tag, then render with the [CLI](/docs/cli/images#animations-and-video) or `renderAnimation()` in JavaScript.
 
 Install with `npm i takumi-js react`, then run this file with `bun animation.tsx`.
 
@@ -145,6 +145,25 @@ if ((await ffmpeg.exited) !== 0) {
 - In `animate-[...]`, each `_` becomes a space.
 - A custom name such as `animate-wiggle` reads `--animate-wiggle`. Declare it and its `@keyframes` as [design tokens](/docs/tailwind#design-tokens).
 - `animate-(--my-animation)` is not supported.
+
+## Entry transitions [#starting-style]
+
+An element moves from its `@starting-style` to its own style when it enters, at the start of the film or of its scene.
+
+```css
+.card {
+  opacity: 1;
+  transform: translateY(0);
+  transition: 300ms ease-out;
+
+  @starting-style {
+    opacity: 0;
+    transform: translateY(24px);
+  }
+}
+```
+
+Nothing else starts a `transition`, since nothing is hovered or changed after the page has loaded. Use `@keyframes` for a change in between.
 
 ## Keyframes from data [#as-an-object]
 

@@ -180,6 +180,9 @@ pub(super) struct NestingContext<'a> {
   pub(super) scope_body: bool,
   /// The owner the sheet's [`STYLE_OWNER_RULE`] names.
   pub(super) style_owner: Option<u32>,
+  /// Inside a `@starting-style` block.
+  #[cfg(feature = "animation")]
+  pub(super) starting_style: bool,
   pub(super) lossy: bool,
 }
 
@@ -395,6 +398,8 @@ impl<'a> NestingContext<'a> {
       container_queries: None,
       scope_body: false,
       style_owner: None,
+      #[cfg(feature = "animation")]
+      starting_style: false,
       lossy,
     }
   }
@@ -439,6 +444,8 @@ pub(super) enum AtRulePrelude {
   FontFace,
   #[cfg(feature = "fragmentation")]
   Page(PageSelector),
+  #[cfg(feature = "animation")]
+  StartingStyle,
   Supports(bool),
   /// Tailwind's `@theme`, read as the `:root` rule it compiles to, whatever its modifiers.
   Theme,
@@ -475,6 +482,8 @@ impl NestingContext<'_> {
       layer_order: None,
       scope: self.scope.cloned(),
       container_queries: Condition::list(self.container_queries),
+      #[cfg(feature = "animation")]
+      starting_style: self.starting_style,
     }
   }
 
@@ -606,6 +615,12 @@ impl NestingContext<'_> {
       }
       .parse_group_rule_block(parent, input),
       AtRulePrelude::Supports(true) => self.parse_group_rule_block(parent, input),
+      #[cfg(feature = "animation")]
+      AtRulePrelude::StartingStyle => NestingContext {
+        starting_style: true,
+        ..self
+      }
+      .parse_group_rule_block(parent, input),
       AtRulePrelude::Supports(false) => Ok(skip_block(input)),
       AtRulePrelude::Container(query) => NestingContext {
         container_queries: Some(&Condition {
@@ -738,6 +753,11 @@ pub(super) fn parse_at_rule_prelude<'i>(
     "media" => MediaQueryList::parse(input).map(AtRulePrelude::Media),
     "container" => ContainerQuery::parse(input).map(AtRulePrelude::Container),
     "supports" => parse_supports_condition(input).map(AtRulePrelude::Supports),
+    #[cfg(feature = "animation")]
+    "starting-style" => {
+      input.expect_exhausted()?;
+      Ok(AtRulePrelude::StartingStyle)
+    },
     "scope" => {
       let selectors = |input: &mut Parser<'i>, relative| {
         // Pseudo-elements are invalid in a scope's root and limit selectors.

@@ -136,6 +136,7 @@ decoration	#px --text-decoration-thickness percentage length =auto =from-font	te
 decoration	--text-decoration-color --color *	text-decoration-color:{}
 decoration	=slice =clone	-webkit-box-decoration-break:{};box-decoration-break:{}
 decoration	=solid =double =dotted =dashed =wavy	text-decoration-style:{}
+delay	#ms --transition-delay *	transition-delay:{}
 diagonal-fractions		$numeric-fraction:diagonal-fractions;=font-variant-numeric
 divide	--divide-color --border-color --color *	> border-color:{}	2 139
 divide	=solid =dashed =dotted =double =none	> $border-style:{};border-style:{}	3 138
@@ -150,9 +151,9 @@ drop-shadow	--color color	$drop-shadow-color:color-mix(in oklab, {} $drop-shadow
 drop-shadow	--drop-shadow *	$drop-shadow-size:drop-shadow({});$drop-shadow:$drop-shadow-size;=filter
 drop-shadow-inherit		$drop-shadow-color:inherit;$drop-shadow:$drop-shadow-size
 drop-shadow-none		$drop-shadow:;=filter
-duration	#ms --transition-duration *	$duration:{};transition-duration:{}	2 353
+duration	#ms --transition-duration *	$duration:{};transition-duration:{}
 duration-initial		$duration:initial
-ease	--ease * =linear	$ease:{};transition-timing-function:{}	2 354
+ease	--ease * =linear	$ease:{};transition-timing-function:{}
 ease-initial		$ease:initial
 end	- r	inset-inline-end:calc({} * 100%)
 end	- s --inset --spacing *	inset-inline-end:{}
@@ -452,6 +453,15 @@ transform		=transform
 transform	* =none	transform:{}
 transform-cpu		=transform
 transform-gpu		transform:translateZ(0) var($rotate-x, ) var($rotate-y, ) var($rotate-z, ) var($skew-x, ) var($skew-y, )
+transition		transition-property:color, background-color, border-color, outline-color, text-decoration-color, fill, stroke, --tw-gradient-from, --tw-gradient-via, --tw-gradient-to, opacity, box-shadow, transform, translate, scale, rotate, filter, -webkit-backdrop-filter, backdrop-filter, display, content-visibility, overlay, pointer-events;=transition-timing-function;=transition-duration
+transition	--transition-property *	transition-property:{};=transition-timing-function;=transition-duration
+transition	=discrete:allow-discrete =normal	transition-behavior:{}
+transition-all		transition-property:all;=transition-timing-function;=transition-duration
+transition-colors		transition-property:color, background-color, border-color, outline-color, text-decoration-color, fill, stroke, --tw-gradient-from, --tw-gradient-via, --tw-gradient-to;=transition-timing-function;=transition-duration
+transition-none		transition-property:none
+transition-opacity		transition-property:opacity;=transition-timing-function;=transition-duration
+transition-shadow		transition-property:box-shadow;=transition-timing-function;=transition-duration
+transition-transform		transition-property:transform, translate, scale, rotate;=transition-timing-function;=transition-duration
 translate	- s --translate --spacing *	$translate-x:{};$translate-y:{};=translate
 translate-3d		translate:$translate-x $translate-y $translate-z
 translate-full		$translate-x:100%;$translate-y:100%;=translate

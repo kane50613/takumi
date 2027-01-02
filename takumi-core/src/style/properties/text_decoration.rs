@@ -13,7 +13,7 @@ use crate::{
   style::{
     AbsoluteColor, BoxDecorationBreak, Color, ColorInput, ComputedStyle, ComputedValue, Float,
     FromCss, Holds, InterpolationContext, Length, ParseResult, SizingContext, ToCss, ValueParser,
-    discrete, impl_computed_fields, impl_css_enum, unexpected_token, write_keywords,
+    impl_computed_fields, impl_css_enum, unexpected_token, write_keywords,
   },
 };
 
@@ -130,7 +130,7 @@ impl ComputedValue for TextDecorationInset {
         at.between(from_start, to_start),
         at.between(from_end, to_end),
       ),
-      _ => discrete(from, to, at.progress),
+      _ => at.discrete(from, to),
     }
   }
 }
