@@ -39,7 +39,9 @@ impl<'a> SceneEmitter<'a> {
     let visible = self.window.visible_chunks(&chunks, &owners, self.scene);
     let foreign_clip = self
       .window
-      .foreign_clip_in(Point::new(self.base.x, self.base.y));
+      .area
+      .and_then(|area| area.transformed(self.base))
+      .map(|rect| (rect.left, rect.top, rect.width(), rect.height()));
     let mut conversion = ConversionContext::new(self.scene.properties);
     let mut writer = ChunkWriter {
       emitter: self,

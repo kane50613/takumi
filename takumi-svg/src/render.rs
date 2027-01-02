@@ -221,6 +221,7 @@ impl<'n> PlacedBox<'n> {
       let keep = window.line_filter(
         outlines.block_transform(transform),
         self.frame.layout.size.width,
+        0.0,
       );
       outlines.paint(self.frame.origin, keep, &mut DocumentDevice::new(doc));
     }

@@ -571,26 +571,35 @@ fn bleed_clips_continuation_of_monolithic_box_on_next_page() {
   );
 }
 
-fn extract_clip_id_for_path(svg: &str, path_data: &str) -> Option<String> {
+fn find_def_id(svg: &str, tag: &str, needle: &str) -> Option<String> {
+  let open = format!("<{tag} ");
+  let close = format!("</{tag}>");
   let mut rest = svg;
-  while let Some(start) = rest.find("<clipPath ") {
+  while let Some(start) = rest.find(&open) {
     let from = &rest[start..];
-    let end = from.find("</clipPath>")?;
+    let end = from.find(&close)?;
     let block = &from[..end];
-    if block.contains(path_data) {
+    if block.contains(needle) {
       let id_start = block.find("id=\"")? + 4;
       let id_rest = &block[id_start..];
       let id_end = id_rest.find('"')?;
       return Some(id_rest[..id_end].to_owned());
     }
-    rest = &from[end + "</clipPath>".len()..];
+    rest = &from[end + close.len()..];
   }
   None
 }
 
+fn extract_clip_id_for_path(svg: &str, path_data: &str) -> Option<String> {
+  find_def_id(svg, "clipPath", path_data)
+}
+
 fn extract_clipped_group<'a>(svg: &'a str, clip_id: &str) -> Option<&'a str> {
-  let needle = format!("clip-path=\"url(#{clip_id})\"");
-  let attr_pos = svg.find(&needle)?;
+  extract_group_with_attr(svg, &format!("clip-path=\"url(#{clip_id})\""))
+}
+
+fn extract_group_with_attr<'a>(svg: &'a str, needle: &str) -> Option<&'a str> {
+  let attr_pos = svg.find(needle)?;
   let open_start = svg[..attr_pos].rfind("<g")?;
   let mut cursor = open_start;
   let mut depth = 0usize;
@@ -712,8 +721,8 @@ fn svg_culls_off_page_lines_of_overflowing_block_and_keeps_cross_page_filters() 
       @page { size: 200px 100px; margin: 0; }
       body { margin: 0; }
       .wrap { display: inline-block; width: 200px; height: 200px; }
-      .filtered { filter: drop-shadow(0 60px 0 #dc2626); }
-      .src { width: 100px; height: 50px; background: #2563eb; }
+      .filtered { filter: drop-shadow(0 30px 0 #dc2626); }
+      .src { width: 100px; height: 80px; background: #2563eb; }
     </style>
     <div class="wrap"><div class="filtered"><div class="src"></div></div></div>"#,
   )
@@ -726,7 +735,7 @@ fn svg_culls_off_page_lines_of_overflowing_block_and_keeps_cross_page_filters() 
     String::from_utf8_lossy(&fpng.stderr)
   );
   let fp2 = fs::read(dir.join("f-2.png")).unwrap();
-  // The drop-shadow of the y=0..50 box lands at y=60..110, so y=105 (page 2 y=5) is red.
+  // The drop-shadow of the y=0..80 box lands at y=30..110, so y=105 (page 2 y=5) is red.
   assert_eq!(png_pixel(&fp2, 50, 5), [0xdc, 0x26, 0x26, 0xff]);
 
   let fsvg = dir.takumi(&["filter.html", "-o", "f-%d.svg"]);
@@ -736,10 +745,22 @@ fn svg_culls_off_page_lines_of_overflowing_block_and_keeps_cross_page_filters() 
     String::from_utf8_lossy(&fsvg.stderr)
   );
   let fs2 = fs::read_to_string(dir.join("f-2.svg")).unwrap();
+  let filter_id = find_def_id(&fs2, "filter", "#dc2626")
+    .unwrap_or_else(|| panic!("expected red drop-shadow <filter> in page 2 SVG: {fs2}"));
+  let filtered_group = extract_group_with_attr(&fs2, &format!("filter=\"url(#{filter_id})\""))
+    .unwrap_or_else(|| panic!("expected <g filter=\"url(#{filter_id})\"> in page 2 SVG: {fs2}"));
   assert!(
-    fs2.contains("feDropShadow") || fs2.contains("#dc2626"),
-    "expected cross-page drop-shadow filter on page 2 SVG: {fs2}"
+    filtered_group.contains("#2563eb"),
+    "expected filtered group to contain blue source rect: {filtered_group}"
   );
+  let fsvg_png = dir.takumi(&["f-2.svg", "-o", "f-2-svg.png"]);
+  assert!(
+    fsvg_png.status.success(),
+    "rasterizing f-2.svg failed: {}",
+    String::from_utf8_lossy(&fsvg_png.stderr)
+  );
+  let fsvg_bytes = fs::read(dir.join("f-2-svg.png")).unwrap();
+  assert_eq!(png_pixel(&fsvg_bytes, 50, 5), [0xdc, 0x26, 0x26, 0xff]);
 
   // Backdrop-filter spanning the page boundary must preserve its backdrop source above the break
   // in SVG, while culling both on a later page where the backdrop is off-page.
@@ -771,6 +792,198 @@ fn svg_culls_off_page_lines_of_overflowing_block_and_keeps_cross_page_filters() 
   assert!(
     !bs3.contains("#dc2626"),
     "expected off-page backdrop source culled on page 3 SVG: {bs3}"
+  );
+}
+
+#[test]
+fn cross_page_shadow_and_filter_report_missing_glyphs_on_receiving_page() {
+  let dir = TempDir::new("page-images-shadow-filter-glyph");
+
+  // Off-page missing glyph whose text-shadow reaches page 2 must be reported on page 2.
+  fs::write(
+    dir.join("text-shadow-glyph.html"),
+    r#"<style>
+      @page { size: 200px 100px; margin: 0 }
+      body { margin: 0 }
+    </style>
+    <span style="display:inline-block;vertical-align:top;width:100px;height:200px;text-shadow:0 100px 0 red">漢</span>"#,
+  )
+  .unwrap();
+
+  // Off-page missing glyph whose filter drop-shadow reaches page 2 must be reported on page 2.
+  fs::write(
+    dir.join("filter-glyph.html"),
+    r#"<style>
+      @page { size: 200px 100px; margin: 0 }
+      body { margin: 0 }
+    </style>
+    <div style="display:inline-block;width:100px;height:200px;filter:drop-shadow(0 100px 0 red)">漢</div>"#,
+  )
+  .unwrap();
+
+  for (fixture, prefix) in [
+    ("text-shadow-glyph.html", "ts"),
+    ("filter-glyph.html", "flt"),
+  ] {
+    for ext in ["png", "svg"] {
+      let out = dir.takumi(&[
+        fixture,
+        "-o",
+        &format!("{prefix}-%d.{ext}"),
+        "--pages",
+        "2",
+        "--deny-warnings",
+      ]);
+      assert!(
+        !out.status.success(),
+        "{fixture} ({ext}) page 2 should fail under --deny-warnings for missing U+6F22"
+      );
+      let stderr = String::from_utf8_lossy(&out.stderr);
+      assert!(
+        stderr.contains("U+6F22"),
+        "{fixture} ({ext}) page 2 stderr should name U+6F22, got: {stderr}"
+      );
+    }
+  }
+}
+
+#[test]
+fn scaled_text_shadow_reaching_next_page_is_retained_in_raster_svg_and_warnings() {
+  let dir = TempDir::new("page-images-scaled-shadow");
+  // Local line [20, 30) under scale(4) maps to scene [80, 120); a 15px local downward shadow
+  // reaches 60 scene px to [140, 180), crossing onto page 2 (which starts at y = 150).
+  fs::write(
+    dir.join("scaled-shadow.html"),
+    r#"<style>
+      @page { size: 300px 150px; margin: 0 }
+      body { margin: 0; background: #ffffff }
+      .page-wrap { display: inline-block; width: 300px; height: 300px; }
+      .scaled {
+        transform: scale(4);
+        transform-origin: 0 0;
+        padding-top: 20px;
+        font-size: 10px;
+        line-height: 10px;
+        color: #000000;
+        text-shadow: 0 15px 0 #dc2626;
+      }
+    </style>
+    <div class="page-wrap"><div class="scaled">MMMMM</div></div>"#,
+  )
+  .unwrap();
+
+  let png = dir.takumi(&["scaled-shadow.html", "-o", "ss-%d.png", "--pages", "2"]);
+  assert!(
+    png.status.success(),
+    "{}",
+    String::from_utf8_lossy(&png.stderr)
+  );
+  let p2 = fs::read(dir.join("ss-2.png")).unwrap();
+  let Ok(ImageSource::Bitmap(picture)) = ImageSource::from_bytes(&p2) else {
+    panic!("expected PNG bitmap");
+  };
+  let has_red = picture
+    .data()
+    .as_chunks::<4>()
+    .0
+    .iter()
+    .any(|px| px[0] > 180 && px[1] < 80 && px[2] < 80 && px[3] > 200);
+  assert!(
+    has_red,
+    "expected scaled text-shadow red pixels on page 2 PNG"
+  );
+
+  let svg = dir.takumi(&["scaled-shadow.html", "-o", "ss-%d.svg", "--pages", "2"]);
+  assert!(
+    svg.status.success(),
+    "{}",
+    String::from_utf8_lossy(&svg.stderr)
+  );
+  let s2 = fs::read_to_string(dir.join("ss-2.svg")).unwrap();
+  assert!(
+    s2.contains("#dc2626"),
+    "expected scaled text-shadow retained in page 2 SVG: {s2}"
+  );
+
+  // Same geometry with an uncovered glyph must report U+6F22 on page 2.
+  fs::write(
+    dir.join("scaled-shadow-glyph.html"),
+    r#"<style>
+      @page { size: 300px 150px; margin: 0 }
+      body { margin: 0 }
+      .page-wrap { display: inline-block; width: 300px; height: 300px; }
+      .scaled {
+        transform: scale(4);
+        transform-origin: 0 0;
+        padding-top: 20px;
+        font-size: 10px;
+        line-height: 10px;
+        text-shadow: 0 15px 0 #dc2626;
+      }
+    </style>
+    <div class="page-wrap"><div class="scaled">漢</div></div>"#,
+  )
+  .unwrap();
+
+  for ext in ["png", "svg"] {
+    let out = dir.takumi(&[
+      "scaled-shadow-glyph.html",
+      "-o",
+      &format!("ssg-%d.{ext}"),
+      "--pages",
+      "2",
+      "--deny-warnings",
+    ]);
+    assert!(
+      !out.status.success(),
+      "scaled-shadow-glyph ({ext}) page 2 should fail under --deny-warnings"
+    );
+    let stderr = String::from_utf8_lossy(&out.stderr);
+    assert!(
+      stderr.contains("U+6F22"),
+      "scaled-shadow-glyph ({ext}) stderr should name U+6F22, got: {stderr}"
+    );
+  }
+}
+
+#[test]
+fn chained_backdrop_filters_preserve_earlier_backdrop_input_across_page_break() {
+  let dir = TempDir::new("page-images-chained-backdrop");
+  // Source red bar sits at [50, 62), beyond Backdrop B's own blur reach from page 2 [100, 200).
+  // Backdrop A [55, 95) lies above page 2, while Backdrop B [85, 130) crosses onto page 2.
+  // Because page 2 shows a backdrop filter, vertical culling is disabled for page 2 so both
+  // Backdrop A and its source stay in the emitted page. Page 3 [200, 300) has no visible
+  // backdrop and still culls the source.
+  let html = r#"<style>
+      @page { size: 200px 100px; margin: 0 }
+      body { margin: 0; background: #ffffff }
+      .wrap { position: relative; display: inline-block; width: 200px; height: 260px; }
+      .src { position: absolute; top: 50px; left: 0; width: 200px; height: 12px; background: #dc2626; }
+      .bd-a { position: absolute; top: 55px; left: 0; width: 200px; height: 40px; backdrop-filter: blur(8px); }
+      .bd-b { position: absolute; top: 85px; left: 0; width: 200px; height: 45px; backdrop-filter: blur(8px); }
+    </style>
+    <div class="wrap"><div class="src"></div><div class="bd-a"></div><div class="bd-b"></div></div>"#;
+  fs::write(dir.join("chained.html"), html).unwrap();
+
+  let bsvg = dir.takumi(&["chained.html", "-o", "cb-%d.svg"]);
+  assert!(
+    bsvg.status.success(),
+    "{}",
+    String::from_utf8_lossy(&bsvg.stderr)
+  );
+  let s2 = fs::read_to_string(dir.join("cb-2.svg")).unwrap();
+  let s3 = fs::read_to_string(dir.join("cb-3.svg")).unwrap();
+  assert!(
+    s2.contains("#dc2626"),
+    "expected chained backdrop source preserved on page 2 SVG: {s2}"
+  );
+  assert!(
+    s2.contains("M0-45h200v40") && s2.contains("M0-15h200v45"),
+    "expected both chained backdrop groups preserved on page 2 SVG: {s2}"
+  );
+  assert!(
+    !s3.contains("#dc2626"),
+    "expected off-page source still culled on page 3 SVG: {s3}"
   );
 }
 

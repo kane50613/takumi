@@ -31,10 +31,7 @@ pub(crate) fn emit_inline_content(
     return Ok(());
   };
   let painted = painted.map_err(font_error)?;
-  let (block_transform, block_frame) = painted.block_placement(transform);
-  let keep = window
-    .expanded_y(painted.ink_reach())
-    .line_filter(block_transform, block_frame.layout.size.width);
+  let keep = painted.line_filter(window, transform);
 
   painted.paint_filtered(frame.origin, keep, &mut DocumentDevice::new(doc));
   Ok(())

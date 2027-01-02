@@ -46,10 +46,7 @@ impl Canvas {
       return Ok(());
     };
     let line = line?;
-    let (block_transform, block_frame) = line.block_placement(transform);
-    let keep = window
-      .expanded_y(line.ink_reach())
-      .line_filter(block_transform, block_frame.layout.size.width);
+    let keep = line.line_filter(window, transform);
     CanvasDevice::paint(self, style, |device| {
       line.paint_filtered(Point::ZERO, keep, device)
     })
@@ -68,7 +65,7 @@ impl Canvas {
     let Some(outlines) = content.inline_outlines(&font, range) else {
       return Ok(());
     };
-    let keep = window.line_filter(outlines.block_transform(transform), width);
+    let keep = window.line_filter(outlines.block_transform(transform), width, 0.0);
     CanvasDevice::paint(self, style, |device| {
       outlines.paint(Point::ZERO, keep, device)
     })

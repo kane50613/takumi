@@ -1,10 +1,10 @@
 //! The page window a paint walk filters by: what chunks and lines a page shows, what foreign
-//! bleed it skips or clips, and how filters and backdrops widen the input a page needs.
+//! bleed it skips or clips, and how filters widen the input a page needs.
 
 use crate::{
-  geometry::{Point, Rect},
+  geometry::Rect,
   paint_chunk::PaintChunk,
-  paint_property::{ClipId, EffectKind, PropertyTrees},
+  paint_property::EffectKind,
   painter::{FillShape, LineItem},
   scene::{NodePaint, SceneBounds, SceneView},
   style::{Affine, Filter, MapDirection, map_filter_bounds_at},
@@ -157,20 +157,6 @@ impl PageWindow {
     self.clip = Some(self.clip.map_or((top, bottom), narrowed));
   }
 
-  /// Narrows this window by every axis-aligned clip in `clip`'s ancestor chain.
-  pub fn narrow_by_clips(&mut self, properties: &PropertyTrees, mut clip: Option<ClipId>) {
-    while let Some(id) = clip {
-      let node = properties.clip(id);
-      clip = node.parent;
-      if let Some(shape) = node.kind.shape()
-        && node.transform.only_translation()
-        && let Some((top, bottom)) = Self::vertical_extent(shape)
-      {
-        self.narrow(node.transform.y + top, node.transform.y + bottom);
-      }
-    }
-  }
-
   /// How far `shape` reaches down from its origin, as `(top, bottom)`.
   pub fn vertical_extent(shape: &FillShape) -> Option<(f32, f32)> {
     match shape {
@@ -182,18 +168,6 @@ impl PageWindow {
     }
   }
 
-  /// Page-space clip `(x, y, width, height)` for foreign chunks, shifted by `translate`.
-  pub fn foreign_clip_in(&self, translate: Point<f32>) -> Option<(f32, f32, f32, f32)> {
-    self.area.map(|area| {
-      (
-        area.left + translate.x,
-        area.top + translate.y,
-        area.width(),
-        area.height(),
-      )
-    })
-  }
-
   /// Vertical visible range in a box's local coordinates when `transform` is a pure translation.
   pub fn local_y_range(&self, transform: Affine) -> Option<(f32, f32)> {
     transform
@@ -203,9 +177,17 @@ impl PageWindow {
       .map(|(top, bottom)| (top - transform.y, bottom - transform.y))
   }
 
-  /// Returns a window widened vertically by `reach` px, for ink such as text shadows or strokes.
-  pub fn expanded_y(mut self, reach: f32) -> Self {
-    if reach > 0.0 {
+  /// Predicate testing whether a local `LineItem` of a block at scene transform `block_transform`
+  /// and border-box `width` is visible through this window, widened by `ink_reach` local px mapped
+  /// through `block_transform`'s vertical envelope.
+  pub fn line_filter(
+    mut self,
+    block_transform: Affine,
+    width: f32,
+    ink_reach: f32,
+  ) -> impl Fn(LineItem) -> bool {
+    if ink_reach > 0.0 {
+      let reach = ink_reach * (block_transform.b.abs() + block_transform.d.abs());
       if let Some((y0, y1)) = self.y {
         self.y = Some((y0 - reach, y1 + reach));
       }
@@ -213,12 +195,7 @@ impl PageWindow {
         self.lines = Some((l0 - reach, l1 + reach));
       }
     }
-    self
-  }
 
-  /// Predicate testing whether a local `LineItem` of a block at scene transform `block_transform`
-  /// and border-box `width` is visible through this window.
-  pub fn line_filter(self, block_transform: Affine, width: f32) -> impl Fn(LineItem) -> bool {
     let (window, offset_y) = if block_transform.only_translation() {
       (
         Self {
@@ -245,136 +222,81 @@ impl PageWindow {
   }
 
   /// Resolves which chunks of `scene` can contribute to this window, preserving chunks needed as
-  /// input to visible pixel-moving filters and backdrop filters.
+  /// input to visible pixel-moving filters. A page showing any backdrop filter draws without
+  /// vertical culling so chained backdrops always see their complete input.
   pub fn visible_chunks<'s>(
     &self,
     chunks: &[PaintChunk<'s>],
     owners: &[Option<&'s NodePaint>],
     scene: SceneView<'s>,
   ) -> ChunkWindows {
-    if self.y.is_none() && self.page_top.is_none() {
-      return ChunkWindows::All(*self);
-    }
-
-    let root_need = match self.y {
-      Some((y0, y1)) => VerticalNeed::Range(y0, y1),
-      None => VerticalNeed::Unbounded,
+    let unculled = |window: PageWindow| {
+      if self.page_top.is_none() {
+        ChunkWindows::All(window)
+      } else {
+        ChunkWindows::Filtered(
+          chunks
+            .iter()
+            .map(|chunk| (!self.skips_bleed(chunk.node)).then_some(window))
+            .collect(),
+        )
+      }
     };
+
+    let Some((y0, y1)) = self.y else {
+      return unculled(*self);
+    };
+
+    let root_need = VerticalNeed::Range(y0, y1);
     let effect_needs = compute_effect_needs(root_need, owners, scene);
-
-    // Check if any visible group has a backdrop-filter that samples earlier chunks.
-    let mut backdrop_need = VerticalNeed::Hidden;
-    let mut visible_backdrops = vec![false; scene.properties.effect_count()];
-    let mut has_visible_backdrop = false;
-
-    for id in scene.properties.effect_ids() {
-      let effect = scene.properties.effect(id);
-      if effect.kind != EffectKind::Group {
-        continue;
-      }
-      let Some(owner) = owners[id.index()] else {
-        continue;
-      };
-      let context = &owner.resolve(scene.boxes).get().context;
-      let backdrop = &context.style.misc1_data.backdrop_filter;
-      if backdrop.is_empty() {
-        continue;
-      }
-      let need = effect_needs[id.index()];
-      if need.excludes_bounds(owner.paint_bounds) {
-        continue;
-      }
-
-      has_visible_backdrop = true;
-      visible_backdrops[id.index()] = true;
-      let sampled = match (owner.paint_bounds, need) {
-        _ if has_reference_filter(backdrop) => VerticalNeed::Unbounded,
-        (None, _) => VerticalNeed::Unbounded,
-        (Some(ob), VerticalNeed::Unbounded) => {
-          let rev = map_filter_bounds_at(
-            backdrop,
-            ob,
-            ob,
-            context.zoom(),
-            owner.transform,
-            MapDirection::Reverse,
-          );
-          let u = ob.union(rev);
-          VerticalNeed::Range(u.top as f32, u.bottom as f32)
-        }
-        (Some(ob), VerticalNeed::Range(ny0, ny1)) => {
-          let vis = SceneBounds {
-            left: ob.left,
-            right: ob.right,
-            top: ob.top.max(clamp_i32(ny0.floor())),
-            bottom: ob.bottom.min(clamp_i32(ny1.ceil())),
-          };
-          if vis.top < vis.bottom {
-            let rev = map_filter_bounds_at(
-              backdrop,
-              vis,
-              ob,
-              context.zoom(),
-              owner.transform,
-              MapDirection::Reverse,
-            );
-            let u = vis.union(rev);
-            VerticalNeed::Range(u.top as f32, u.bottom as f32)
-          } else {
-            VerticalNeed::Hidden
-          }
-        }
-        (Some(_), VerticalNeed::Hidden) => VerticalNeed::Hidden,
-      };
-      backdrop_need = backdrop_need.union(sampled);
+    if self.has_visible_backdrop(&effect_needs, owners, scene) {
+      return unculled(PageWindow {
+        y: None,
+        lines: None,
+        ..*self
+      });
     }
 
-    let (last_backdrop_chunk, pre_backdrop_root, pre_backdrop_effects) = if has_visible_backdrop {
-      let last = chunks
-        .iter()
-        .rposition(|chunk| {
-          let mut cur = chunk.state().effect;
-          while let Some(id) = cur {
-            if visible_backdrops[id.index()] {
-              return true;
-            }
-            cur = scene.properties.effect(id).parent;
-          }
-          false
-        })
-        .unwrap_or(0);
-      let pre_root = root_need.union(backdrop_need);
-      let pre_effects = compute_effect_needs(pre_root, owners, scene);
-      (last, pre_root, pre_effects)
-    } else {
-      (0, root_need, Vec::new())
-    };
-
-    let mut per_chunk = Vec::with_capacity(chunks.len());
-    for (index, chunk) in chunks.iter().enumerate() {
-      if self.skips_bleed(chunk.node) {
-        per_chunk.push(None);
-        continue;
-      }
-      let need = if has_visible_backdrop && index < last_backdrop_chunk {
-        chunk
+    let per_chunk = chunks
+      .iter()
+      .map(|chunk| {
+        if self.skips_bleed(chunk.node) {
+          return None;
+        }
+        let need = chunk
           .state()
           .effect
-          .map_or(pre_backdrop_root, |id| pre_backdrop_effects[id.index()])
-      } else {
-        chunk
-          .state()
-          .effect
-          .map_or(root_need, |id| effect_needs[id.index()])
-      };
-      if need.excludes_bounds(chunk.node.paint_bounds) {
-        per_chunk.push(None);
-      } else {
-        per_chunk.push(need.to_window(*self));
-      }
-    }
+          .map_or(root_need, |id| effect_needs[id.index()]);
+        (!need.excludes_bounds(chunk.node.paint_bounds))
+          .then(|| need.to_window(*self))
+          .flatten()
+      })
+      .collect();
 
     ChunkWindows::Filtered(per_chunk)
+  }
+
+  fn has_visible_backdrop(
+    &self,
+    effect_needs: &[VerticalNeed],
+    owners: &[Option<&NodePaint>],
+    scene: SceneView<'_>,
+  ) -> bool {
+    scene.properties.effect_ids().any(|id| {
+      scene.properties.effect(id).kind == EffectKind::Group
+        && owners[id.index()].is_some_and(|owner| {
+          !self.skips_bleed(owner)
+            && !owner
+              .resolve(scene.boxes)
+              .get()
+              .context
+              .style
+              .misc1_data
+              .backdrop_filter
+              .is_empty()
+            && !effect_needs[id.index()].excludes_bounds(owner.paint_bounds)
+        })
+    })
   }
 }
 
@@ -414,14 +336,6 @@ impl VerticalNeed {
     }
   }
 
-  fn union(self, other: Self) -> Self {
-    match (self, other) {
-      (Self::Hidden, x) | (x, Self::Hidden) => x,
-      (Self::Unbounded, _) | (_, Self::Unbounded) => Self::Unbounded,
-      (Self::Range(a0, a1), Self::Range(b0, b1)) => Self::Range(a0.min(b0), a1.max(b1)),
-    }
-  }
-
   fn to_window(self, base: PageWindow) -> Option<PageWindow> {
     match self {
       Self::Hidden => None,
@@ -430,17 +344,12 @@ impl VerticalNeed {
         lines: None,
         ..base
       }),
-      Self::Range(y0, y1) => {
-        if base.y == Some((y0, y1)) {
-          Some(base)
-        } else {
-          Some(PageWindow {
-            y: Some((y0, y1)),
-            lines: Some((y0, y1)),
-            ..base
-          })
-        }
-      }
+      Self::Range(y0, y1) if base.y == Some((y0, y1)) => Some(base),
+      Self::Range(y0, y1) => Some(PageWindow {
+        y: Some((y0, y1)),
+        lines: Some((y0, y1)),
+        ..base
+      }),
     }
   }
 }
@@ -454,25 +363,12 @@ fn has_reference_filter(filters: &[Filter]) -> bool {
   })
 }
 
-fn clamp_i32(value: f32) -> i32 {
-  if !value.is_finite() {
-    if value.is_sign_negative() {
-      i32::MIN
-    } else {
-      i32::MAX
-    }
-  } else {
-    value.clamp(i32::MIN as f32, i32::MAX as f32) as i32
-  }
-}
-
 fn compute_effect_needs(
   root_need: VerticalNeed,
   owners: &[Option<&NodePaint>],
   scene: SceneView<'_>,
 ) -> Vec<VerticalNeed> {
-  let count = scene.properties.effect_count();
-  let mut needs = vec![root_need; count];
+  let mut needs = vec![root_need; scene.properties.effect_count()];
 
   for id in scene.properties.effect_ids() {
     let effect = scene.properties.effect(id);
@@ -508,8 +404,8 @@ fn compute_effect_needs(
         let target = SceneBounds {
           left: cb.left,
           right: cb.right,
-          top: clamp_i32(py0.floor()),
-          bottom: clamp_i32(py1.ceil()),
+          top: py0.floor() as i32,
+          bottom: py1.ceil() as i32,
         };
         let mapped = map_filter_bounds_at(
           filters,

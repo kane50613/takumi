@@ -15,7 +15,7 @@ use rustc_hash::{FxHashMap, FxHashSet};
 use smallvec::SmallVec;
 
 #[cfg(feature = "fragmentation")]
-use crate::painter::{LineItem, OwnContent};
+use crate::painter::LineItem;
 use crate::{
   error::Result,
   geometry::{ComputedLayout, Point, Size, transformed_rect_extents},
@@ -23,9 +23,11 @@ use crate::{
     inline::{FragmentItems, OutlineOrder},
     tree::{BoxId, BoxRef, Boxes, ContainingBlocks, LayoutBox, LayoutResults, StitchedFragment},
   },
+  paint_chunk::{ChunkPart, PaintChunk},
   paint_property::{
     ClipId, ContainerContents, LineClampFloatClip, NodeProperties, PropertyState, PropertyTrees,
   },
+  painter::OwnContent,
   painter::{BoxPainter, OverflowClip},
   sort_key::{sort_by, sort_by_key},
   style::{Affine, Display},
@@ -907,55 +909,38 @@ impl SceneView<'_> {
     self.uncovered_characters_in(PageWindow::default())
   }
 
-  /// Like [`Self::uncovered_characters`], restricted to text visible through `window`.
+  /// Like [`Self::uncovered_characters`], restricted to the runs the painters keep through
+  /// `window`.
   pub fn uncovered_characters_in(self, window: PageWindow) -> Vec<char> {
     let mut characters = Vec::new();
     let mut seen = FxHashSet::default();
+    let chunks = PaintChunk::in_paint_order(self.contexts);
+    let owners = PaintChunk::effect_owners(&chunks, self.properties);
+    let visible = window.visible_chunks(&chunks, &owners, self);
 
-    self.for_each_paint(|paint| {
-      // An inline layer paints a part of the block's lines, which the block's paint reads.
-      if paint.inline_layer.is_some()
-        || window.excludes_bounds(paint.paint_bounds)
-        || window.skips_bleed(paint)
-      {
-        return;
+    for (index, chunk) in chunks.iter().enumerate() {
+      if chunk.part != ChunkPart::Content {
+        continue;
       }
-      let Some(items) = self
-        .results
-        .fragment_items(paint.node_id, paint.fragment_index)
-      else {
-        return;
+      let Some(chunk_window) = visible.window_for(index) else {
+        continue;
       };
-      let mut paint_window = window;
-      if window.is_foreign(paint.page_top)
-        && let Some(area) = window.area
-      {
-        paint_window.narrow(area.top, area.bottom);
-      }
-      paint_window.narrow_by_clips(self.properties, paint.properties.contents.clip);
-      if paint_window.excludes_bounds(paint.paint_bounds) {
-        return;
-      }
-
-      if paint_window.y.is_none() && paint_window.lines.is_none() && paint_window.clip.is_none() {
-        for character in items.uncovered_characters() {
-          if seen.insert(character) {
-            characters.push(character);
-          }
-        }
-        return;
-      }
-
-      let Ok(layout) = paint.layout(self.results) else {
-        return;
+      let node = chunk.node.resolve(self.boxes);
+      let content = OwnContent::of_paint(self, node, chunk.node);
+      let font_style = content.font_style(&node.context);
+      let Ok(layout) = chunk.node.layout(self.results) else {
+        continue;
       };
-      let keep = paint_window.line_filter(paint.transform, layout.size.width);
-      for character in items.uncovered_characters_filtered(layout, keep) {
+      let Some(Ok(painted)) = content.lay_out_inline(&font_style, layout) else {
+        continue;
+      };
+      let keep = painted.line_filter(chunk_window, chunk.node.transform);
+      for character in painted.uncovered_characters(keep) {
         if seen.insert(character) {
           characters.push(character);
         }
       }
-    });
+    }
 
     characters
   }
