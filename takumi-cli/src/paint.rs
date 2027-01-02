@@ -5,9 +5,13 @@ use std::{error::Error, fmt::Write};
 use clap::ValueEnum;
 use serde_json::Value;
 
-use takumi_core::paint_tree::{
-  DrawPart, Drawable, Effects, ElementInfo, NodeKind, Paint, PaintDocument, PaintNode, PaintRect,
-  PaintStep, Rgba, Role, Shape, TextRun, UnpaintedReason, paint_tree,
+use takumi_core::{
+  layout::omissions,
+  paint_tree::{
+    DrawPart, Drawable, Effects, ElementInfo, NodeKind, Paint, PaintDocument, PaintNode, PaintRect,
+    PaintStep, Rgba, Role, Shape, TextRun, UnpaintedReason, paint_scene,
+  },
+  scene::Scene,
 };
 
 use crate::{
@@ -86,13 +90,25 @@ impl PaintArgs {
          document,
          fonts,
          images,
+         screen,
          ..
        },
        _| {
-        let tree = crate::logger::report(
-          document.render_options(viewport, &fonts, images),
-          paint_tree,
-        )?;
+        let (boxes, warnings) = match screen {
+          Some(screen) => (screen.tree, screen.warnings),
+          None => {
+            let options = document.render_options(viewport, &fonts, images);
+            let warnings = options.warnings.clone();
+            (options.into_render_tree(), warnings)
+          }
+        };
+        omissions::report(&boxes);
+        let scene = Scene::lay_out(boxes, viewport, false);
+        crate::logger::print(&warnings);
+        let scene = scene?;
+        let tree = paint_scene(&scene);
+        crate::logger::print(&warnings);
+        let tree = tree?;
         Ok(Rendered {
           bytes: match format {
             PaintFormat::Json => self.json(&tree.document)?,

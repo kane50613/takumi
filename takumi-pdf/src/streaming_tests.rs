@@ -904,6 +904,7 @@ fn writes_pages_to_a_non_seekable_sink() {
       layout.settled_pages()
     },
     &mut sink,
+    crate::tree::PrintPrep::default(),
   )
   .unwrap();
   assert!(

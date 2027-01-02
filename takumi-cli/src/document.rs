@@ -2,7 +2,7 @@
 //! `@font-face` files.
 
 use std::{
-  collections::{BTreeSet, HashMap},
+  collections::{BTreeSet, HashMap, HashSet},
   error::Error,
   path::PathBuf,
   sync::Arc,
@@ -15,7 +15,13 @@ use takumi::{
     NodeKind, ParsedHtml, RenderOptions, StyleSheet, Viewport,
   },
 };
-use takumi_core::{Cache, resources::font::FontLoad};
+use takumi_core::{
+  Cache,
+  diagnostics::Warnings,
+  layout::{needs::RenderNeeds, tree::Boxes},
+  resources::font::FontLoad,
+};
+use takumi_pdf::{PageOptions, PrintPrep};
 use url::Url;
 
 use crate::{
@@ -27,6 +33,15 @@ use crate::{
 
 /// The page header and footer, in that order. Either may be absent.
 pub(crate) type Bands<T> = [Option<T>; 2];
+
+/// A styled tree built during resource loading, ready for reuse by the renderer.
+pub(crate) struct BuiltTree<T> {
+  pub(crate) tree: T,
+  pub(crate) warnings: Warnings,
+  pub(crate) cache: Cache,
+  #[cfg(test)]
+  pub(crate) style_trees: usize,
+}
 
 /// A parsed document, its CSS loaded, and the URL its relative references resolve against.
 pub(crate) struct Document {
@@ -168,41 +183,197 @@ impl Document {
     images: &mut ImageCache,
     sandbox: &Sandbox,
     warnings: &mut Vec<String>,
-  ) -> Result<(), Box<dyn Error>> {
+  ) -> Result<bool, Box<dyn Error>> {
+    let mut loaded_fonts = false;
     let needed = self.resolve_fonts_batch(media, fonts, |fonts, batch| {
-      let resolved: Vec<(String, Option<Url>)> = batch
-        .into_iter()
-        .map(|written| {
-          let url = self.base.join(&written).ok();
-          (written, url)
-        })
-        .collect();
-      let urls: Vec<Url> = resolved.iter().filter_map(|(_, u)| u.clone()).collect();
-      let fetched = sandbox.read_many(&urls);
-      let mut fetched_iter = fetched.into_iter();
-      let mut failed = Vec::new();
-
-      for (written, url) in resolved {
-        let Some(_) = url else {
-          failed.push(written);
-          continue;
-        };
-        let result = fetched_iter.next().expect("matching fetched entry");
-        let Some(bytes) = unwrap_or_warn(result, warnings)? else {
-          failed.push(written);
-          continue;
-        };
-        if let Err(error) = fonts.load_font_file(written.as_str(), FontSource::from(bytes)) {
-          warnings.push(format!("{written} could not be decoded: {error}"));
-          failed.push(written);
-          continue;
-        }
-        log::debug!(target: "takumi::font", "loaded {written}");
+      let count = batch.len();
+      let failed = self.fetch_font_batch(fonts, batch, sandbox, warnings)?;
+      if failed.len() < count {
+        loaded_fonts = true;
       }
-
       Ok(failed)
     })?;
 
+    self.fetch_images(needed, images, sandbox, warnings)?;
+    Ok(loaded_fonts)
+  }
+
+  /// Builds the screen box tree and loads any `@font-face` files and images it reaches.
+  pub(crate) fn load_screen_resources(
+    &self,
+    viewport: Viewport,
+    fonts: &mut Fonts,
+    images: &mut ImageCache,
+    sandbox: &Sandbox,
+    warnings: &mut Vec<String>,
+  ) -> Result<BuiltTree<Boxes>, Box<dyn Error>> {
+    self.load_tree_resources(
+      fonts,
+      images,
+      sandbox,
+      warnings,
+      |watched, image_snapshot| {
+        let options = self.render_options(viewport, watched, image_snapshot);
+        let tree_warnings = options.warnings.clone();
+        let cache = options.cache.clone();
+        let boxes = options.into_render_tree();
+        let needs = boxes.needs();
+        (boxes, needs, tree_warnings, cache)
+      },
+    )
+  }
+
+  /// Builds the print box tree and loads any `@font-face` files and images it reaches.
+  pub(crate) fn load_print_resources(
+    &self,
+    fonts: &mut Fonts,
+    images: &mut ImageCache,
+    sandbox: &Sandbox,
+    warnings: &mut Vec<String>,
+  ) -> Result<BuiltTree<PrintPrep>, Box<dyn Error>> {
+    self.load_tree_resources(
+      fonts,
+      images,
+      sandbox,
+      warnings,
+      |watched, image_snapshot| {
+        let mut options = self.render_options(Viewport::default(), watched, image_snapshot);
+        options.lang = self.lang;
+        let tree_warnings = options.warnings.clone();
+        let cache = options.cache.clone();
+        let (prep, needs) = PrintPrep::discover(options, PageOptions::A4);
+        (prep, needs, tree_warnings, cache)
+      },
+    )
+  }
+
+  /// Builds a styled tree and loads any `@font-face` files and images it reaches.
+  ///
+  /// Reuses the first tree when nothing needs loading, or rebuilds once after loading missing
+  /// fonts and images (looping only when a newly loaded font or SVG discovers further assets).
+  pub(crate) fn load_tree_resources<T>(
+    &self,
+    fonts: &mut Fonts,
+    images: &mut ImageCache,
+    sandbox: &Sandbox,
+    warnings: &mut Vec<String>,
+    mut build: impl FnMut(&Fonts, Images) -> (T, RenderNeeds, Warnings, Cache),
+  ) -> Result<BuiltTree<T>, Box<dyn Error>> {
+    let lookup = FontLoad::default();
+    let mut tried_images = HashSet::new();
+    #[cfg(test)]
+    let mut style_trees = 0usize;
+
+    loop {
+      let watched = lookup.watch(fonts);
+      let (tree, needs, tree_warnings, cache) = build(&watched, images.snapshot());
+      #[cfg(test)]
+      {
+        style_trees += 1;
+      }
+      let new_images: Vec<String> = needs
+        .images
+        .into_iter()
+        .filter(|written| tried_images.insert(written.clone()))
+        .collect();
+      let pending_fonts = !needs.font_files.is_empty();
+
+      if !pending_fonts && new_images.is_empty() {
+        crate::logger::print(&tree_warnings);
+        return Ok(BuiltTree {
+          tree,
+          warnings: tree_warnings,
+          cache,
+          #[cfg(test)]
+          style_trees,
+        });
+      }
+
+      let mut changed = false;
+
+      if pending_fonts {
+        let mut pending: Vec<String> = needs.font_files.into_iter().collect();
+        let mut failed = Vec::new();
+        while !pending.is_empty() {
+          let first = failed.len();
+          failed.extend(self.fetch_font_batch(fonts, pending, sandbox, warnings)?);
+          pending = lookup.next(fonts, &failed[first..]).collect();
+        }
+        *fonts = fonts.with_failed_font_files(&failed);
+        changed = true;
+      }
+
+      if !new_images.is_empty() {
+        let before = images.len();
+        self.fetch_images(new_images, images, sandbox, warnings)?;
+        if images.len() != before {
+          changed = true;
+        }
+      }
+
+      if !changed {
+        crate::logger::print(&tree_warnings);
+        return Ok(BuiltTree {
+          tree,
+          warnings: tree_warnings,
+          cache,
+          #[cfg(test)]
+          style_trees,
+        });
+      }
+    }
+  }
+
+  fn fetch_font_batch(
+    &self,
+    fonts: &mut Fonts,
+    batch: Vec<String>,
+    sandbox: &Sandbox,
+    warnings: &mut Vec<String>,
+  ) -> Result<Vec<String>, Box<dyn Error>> {
+    let resolved: Vec<(String, Option<Url>)> = batch
+      .into_iter()
+      .map(|written| {
+        let url = self.base.join(&written).ok();
+        (written, url)
+      })
+      .collect();
+    let urls: Vec<Url> = resolved.iter().filter_map(|(_, u)| u.clone()).collect();
+    let fetched = sandbox.read_many(&urls);
+    let mut fetched_iter = fetched.into_iter();
+    let mut failed = Vec::new();
+
+    for (written, url) in resolved {
+      let Some(_) = url else {
+        failed.push(written);
+        continue;
+      };
+      let Some(result) = fetched_iter.next() else {
+        failed.push(written);
+        continue;
+      };
+      let Some(bytes) = unwrap_or_warn(result, warnings)? else {
+        failed.push(written);
+        continue;
+      };
+      if let Err(error) = fonts.load_font_file(written.as_str(), FontSource::from(bytes)) {
+        warnings.push(format!("{written} could not be decoded: {error}"));
+        failed.push(written);
+        continue;
+      }
+      log::debug!(target: "takumi::font", "loaded {written}");
+    }
+
+    Ok(failed)
+  }
+
+  fn fetch_images(
+    &self,
+    needed: impl IntoIterator<Item = String>,
+    images: &mut ImageCache,
+    sandbox: &Sandbox,
+    warnings: &mut Vec<String>,
+  ) -> Result<(), Box<dyn Error>> {
     let mut to_add: Vec<(String, Url)> = Vec::new();
     let mut to_fetch: Vec<Url> = Vec::new();
     let mut queued: HashMap<Url, usize> = HashMap::new();
@@ -392,6 +563,18 @@ impl ImageCache {
     };
     log::debug!(target: "takumi::image", "loaded {url}");
     self.keys.insert(Arc::from(written), url);
+  }
+
+  pub(crate) fn len(&self) -> usize {
+    self.keys.len()
+  }
+
+  fn snapshot(&self) -> Images {
+    self
+      .keys
+      .iter()
+      .map(|(key, url)| (Arc::clone(key), self.decoded[url].clone()))
+      .collect()
   }
 
   /// The images, keyed as the documents write them.
