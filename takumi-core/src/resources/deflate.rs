@@ -8,7 +8,11 @@ use std::{
 
 use crate::cpu::dispatch;
 
+#[cfg(feature = "png")]
+mod png;
 mod zlib;
+#[cfg(feature = "png")]
+pub(crate) use png::PngDeflate;
 pub(crate) use zlib::Segment;
 #[doc(hidden)]
 pub use zlib::compress_segmented;
@@ -18,14 +22,14 @@ pub(crate) use zlib::{SegmentCache, compress_segments};
 /// How far back a match reaches.
 pub const WINDOW: usize = 1 << 15;
 
-const MIN_MATCH: usize = 4;
-const MAX_MATCH: usize = 258;
+pub(super) const MIN_MATCH: usize = 4;
+pub(super) const MAX_MATCH: usize = 258;
 const HASH_BITS: u32 = 16;
 /// Literals and matches a block holds at most, zlib's `lit_bufsize` at its default memory level.
 const BLOCK_SYMBOLS: usize = 1 << 14;
-const END_OF_BLOCK: usize = 256;
-const LENGTH_CODES: usize = 286;
-const DISTANCE_CODES: usize = 30;
+pub(super) const END_OF_BLOCK: usize = 256;
+pub(super) const LENGTH_CODES: usize = 286;
+pub(super) const DISTANCE_CODES: usize = 30;
 /// The order a block header lists the lengths of its code length codes in.
 const CODE_LENGTH_ORDER: [usize; 19] = [
   16, 17, 18, 0, 8, 7, 9, 6, 10, 5, 11, 4, 12, 3, 13, 2, 14, 1, 15,
@@ -49,9 +53,9 @@ pub struct Search {
 }
 
 #[derive(Clone, Copy, Default)]
-struct Match {
-  length: usize,
-  distance: usize,
+pub(super) struct Match {
+  pub(super) length: usize,
+  pub(super) distance: usize,
 }
 
 /// A raw DEFLATE stream, compressed as its input arrives.
@@ -138,14 +142,6 @@ impl Deflate {
     self.at = 0;
     self.block_start = Some(0);
     take(&mut self.out.bytes)
-  }
-
-  pub(crate) fn reusable_bytes(&self) -> Option<usize> {
-    let ok = self.input.is_empty() && self.symbols.is_empty() && self.held.is_none();
-    let cap = self.symbols.capacity() <= (256 << 10) && self.input.capacity() <= (128 << 10);
-    let tables = size_of_val(&*self.head) + size_of_val(&*self.previous);
-    let bufs = self.input.capacity() + self.symbols.capacity() * 4 + self.out.bytes.capacity();
-    (ok && cap).then_some(tables + bufs)
   }
 
   fn position(&self, at: usize) -> u32 {
@@ -411,7 +407,7 @@ fn hash(bytes: [u8; MIN_MATCH]) -> usize {
 
 /// The bytes that `a` and `b`, of the same length, start with alike.
 #[inline(always)]
-fn common_length(a: &[u8], b: &[u8]) -> usize {
+pub(super) fn common_length(a: &[u8], b: &[u8]) -> usize {
   let ((a_words, a_rest), (b_words, b_rest)) = (a.as_chunks::<8>(), b.as_chunks::<8>());
 
   for (i, (a, b)) in a_words.iter().zip(b_words).enumerate() {
@@ -431,7 +427,7 @@ fn common_length(a: &[u8], b: &[u8]) -> usize {
 
 /// The code of a match length, with its extra bits and how many they are.
 #[inline(always)]
-fn length_code(length: usize) -> (usize, u32, u32) {
+pub(super) fn length_code(length: usize) -> (usize, u32, u32) {
   let length = length as u32 - 3;
 
   match length {
@@ -451,7 +447,7 @@ fn length_code(length: usize) -> (usize, u32, u32) {
 
 /// The code of a match distance, with its extra bits and how many they are.
 #[inline(always)]
-fn distance_code(distance: usize) -> (usize, u32, u32) {
+pub(super) fn distance_code(distance: usize) -> (usize, u32, u32) {
   let distance = distance as u32 - 1;
 
   match distance {
@@ -469,7 +465,7 @@ fn distance_code(distance: usize) -> (usize, u32, u32) {
 }
 
 /// The extra bits of the length code `257 + index`.
-fn length_extra(index: usize) -> u32 {
+pub(super) fn length_extra(index: usize) -> u32 {
   if index == 28 {
     0
   } else {
@@ -477,64 +473,79 @@ fn length_extra(index: usize) -> u32 {
   }
 }
 
-fn distance_extra(code: usize) -> u32 {
+pub(super) fn distance_extra(code: usize) -> u32 {
   (code as u32 / 2).saturating_sub(1)
 }
 
+const MAX_CODE_SYMBOLS: usize = 288;
+const MAX_HEADER_SYMBOLS: usize = LENGTH_CODES + DISTANCE_CODES;
+
 /// A prefix code: the bits of each symbol, first bit lowest, and how many they are.
-struct Code {
-  bits: Vec<u16>,
-  lengths: Vec<u8>,
+pub(super) struct Code {
+  pub(super) bits: [u16; MAX_CODE_SYMBOLS],
+  pub(super) lengths: [u8; MAX_CODE_SYMBOLS],
+  len: usize,
 }
 
 impl Code {
   /// The shortest code for symbols that occur `counts` times, none longer than `limit` bits. It has
   /// two symbols at least, since some decoders reject one.
-  fn new(counts: &[u32], limit: usize) -> Self {
-    let mut nodes: Vec<(u32, u16)> = (0..)
-      .zip(counts)
-      .filter(|(_, count)| **count > 0)
-      .map(|(symbol, count)| (*count, symbol))
-      .collect();
-    for symbol in 0..2 {
-      if nodes.len() < 2 && nodes.iter().all(|&(_, other)| other != symbol) {
-        nodes.push((1, symbol));
+  pub(super) fn new(counts: &[u32], limit: usize) -> Self {
+    let mut nodes = [0_u64; MAX_CODE_SYMBOLS];
+    let mut node_len = 0;
+    for (symbol, &count) in counts.iter().enumerate() {
+      if count > 0 {
+        nodes[node_len] = (u64::from(count) << 16) | symbol as u64;
+        node_len += 1;
       }
     }
+    for symbol in 0..2_u64 {
+      if node_len < 2
+        && nodes[..node_len]
+          .iter()
+          .all(|&other| (other & 0xFFFF) != symbol)
+      {
+        nodes[node_len] = (1 << 16) | symbol;
+        node_len += 1;
+      }
+    }
+    let nodes = &mut nodes[..node_len];
     nodes.sort_unstable();
 
     // Huffman's algorithm over two queues: the symbols by count, and the pairs in the order made.
-    let mut pairs: Vec<u32> = Vec::with_capacity(nodes.len());
-    let mut parents = vec![0; 2 * nodes.len()];
+    let mut pairs = [0_u32; MAX_CODE_SYMBOLS];
+    let mut pair_len = 0;
+    let mut parents = [0_u16; 2 * MAX_CODE_SYMBOLS];
     let (mut symbol, mut pair) = (0, 0);
 
-    while pairs.len() + 1 < nodes.len() {
+    while pair_len + 1 < node_len {
       let mut sum = 0;
 
       for _ in 0..2 {
         let takes_symbol =
-          symbol < nodes.len() && (pair == pairs.len() || nodes[symbol].0 <= pairs[pair]);
+          symbol < node_len && (pair == pair_len || (nodes[symbol] >> 16) as u32 <= pairs[pair]);
         let child = if takes_symbol { &mut symbol } else { &mut pair };
         let (count, node) = if takes_symbol {
-          (nodes[*child].0, *child)
+          ((nodes[*child] >> 16) as u32, *child)
         } else {
-          (pairs[*child], nodes.len() + *child)
+          (pairs[*child], node_len + *child)
         };
 
         sum += count;
-        parents[node] = nodes.len() + pairs.len();
+        parents[node] = (node_len + pair_len) as u16;
         *child += 1;
       }
-      pairs.push(sum);
+      pairs[pair_len] = sum;
+      pair_len += 1;
     }
 
-    let root = nodes.len() + pairs.len() - 1;
-    let mut depths = vec![0; root + 1];
-    let mut of_length = vec![0_u32; limit + 1];
+    let root = node_len + pair_len - 1;
+    let mut depths = [0_u8; 2 * MAX_CODE_SYMBOLS];
+    let mut of_length = [0_u32; 16];
     for node in (0..root).rev() {
-      depths[node] = depths[parents[node]] + 1;
-      if node < nodes.len() {
-        of_length[depths[node].min(limit)] += 1;
+      depths[node] = depths[usize::from(parents[node])] + 1;
+      if node < node_len {
+        of_length[usize::from(depths[node]).min(limit)] += 1;
       }
     }
 
@@ -554,70 +565,67 @@ impl Code {
       used -= 1;
     }
 
-    let mut lengths = vec![0; counts.len()];
+    let mut lengths = [0_u8; MAX_CODE_SYMBOLS];
     let mut rarest = nodes.iter();
-    for (length, &count) in of_length.iter().enumerate().rev() {
-      for (_, symbol) in rarest.by_ref().take(count as usize) {
-        lengths[usize::from(*symbol)] = length as u8;
+    for (length, &count) in of_length[..=limit].iter().enumerate().rev() {
+      for &node in rarest.by_ref().take(count as usize) {
+        lengths[(node & 0xFFFF) as usize] = length as u8;
       }
     }
-    Self::with_lengths(lengths)
+    Self::with_lengths(lengths, counts.len())
   }
 
-  fn with_lengths(lengths: Vec<u8>) -> Self {
+  fn with_lengths(lengths: [u8; MAX_CODE_SYMBOLS], len: usize) -> Self {
     let mut next = [0_u16; 17];
-    for &length in &lengths {
+    for &length in &lengths[..len] {
       next[usize::from(length) + 1] += u16::from(length > 0);
     }
     for length in 1..16 {
       next[length] = (next[length] + next[length - 1]) << 1;
     }
     // `next[n]` was counted one place up, so it now starts the codes of `n` bits.
-    let bits = lengths
-      .iter()
-      .map(|&length| {
-        let code = next[usize::from(length)];
+    let mut bits = [0_u16; MAX_CODE_SYMBOLS];
+    for (slot, &length) in bits[..len].iter_mut().zip(&lengths[..len]) {
+      let code = next[usize::from(length)];
 
-        next[usize::from(length)] += 1;
-        if length == 0 {
-          0
-        } else {
-          code.reverse_bits() >> (16 - length)
-        }
-      })
-      .collect();
+      next[usize::from(length)] += 1;
+      if length != 0 {
+        *slot = code.reverse_bits() >> (16 - length);
+      }
+    }
 
-    Self { bits, lengths }
+    Self { bits, lengths, len }
   }
 
-  fn fixed_lengths() -> Self {
-    Self::with_lengths(
-      (0..288)
-        .map(|symbol| match symbol {
-          0..144 | 280.. => 8,
-          144..256 => 9,
-          _ => 7,
-        })
-        .collect(),
-    )
+  pub(super) fn fixed_lengths() -> Self {
+    let mut lengths = [0_u8; MAX_CODE_SYMBOLS];
+    for (symbol, slot) in lengths.iter_mut().enumerate() {
+      *slot = match symbol {
+        0..144 | 280.. => 8,
+        144..256 => 9,
+        _ => 7,
+      };
+    }
+    Self::with_lengths(lengths, MAX_CODE_SYMBOLS)
   }
 
-  fn fixed_distances() -> Self {
-    Self::with_lengths(vec![5; 32])
+  pub(super) fn fixed_distances() -> Self {
+    let mut lengths = [0_u8; MAX_CODE_SYMBOLS];
+    lengths[..32].fill(5);
+    Self::with_lengths(lengths, 32)
   }
 
   /// The bits that symbols which occur `counts` times take.
-  fn size(&self, counts: &[u32]) -> u32 {
+  pub(super) fn size(&self, counts: &[u32]) -> u32 {
     counts
       .iter()
-      .zip(&self.lengths)
+      .zip(&self.lengths[..self.len])
       .map(|(count, length)| count * u32::from(*length))
       .sum()
   }
 
   fn used(&self, at_least: usize) -> &[u8] {
-    let used = self
-      .lengths
+    let used = self.lengths[..self.len]
       .iter()
       .rposition(|length| *length > 0)
       .map_or(0, |last| last + 1);
@@ -627,26 +635,32 @@ impl Code {
 }
 
 /// The codes of a block as the block carries them.
-struct Header {
+pub(super) struct Header {
   /// The number of length codes, distance codes and code length codes.
   counts: [usize; 3],
   /// A code length or a run of them, and the run's extra bits.
-  symbols: Vec<(usize, u32)>,
+  symbols: [(u8, u8); MAX_HEADER_SYMBOLS],
+  symbol_len: usize,
   code: Code,
   symbol_counts: [u32; 19],
 }
 
 impl Header {
-  fn new(lengths: &Code, distances: &Code) -> Self {
+  pub(super) fn new(lengths: &Code, distances: &Code) -> Self {
     let (lengths, distances) = (lengths.used(257), distances.used(1));
-    let all = [lengths, distances].concat();
-    let mut symbols = Vec::with_capacity(all.len());
+    let mut all = [0_u8; MAX_HEADER_SYMBOLS];
+    let all_len = lengths.len() + distances.len();
+    all[..lengths.len()].copy_from_slice(lengths);
+    all[lengths.len()..all_len].copy_from_slice(distances);
+    let mut symbols = [(0_u8, 0_u8); MAX_HEADER_SYMBOLS];
+    let mut symbol_len = 0;
 
-    for run in all.chunk_by(|a, b| a == b) {
-      let (value, mut left) = (usize::from(run[0]), run.len());
+    for run in all[..all_len].chunk_by(|a, b| a == b) {
+      let (value, mut left) = (run[0], run.len());
 
       if value != 0 {
-        symbols.push((value, 0));
+        symbols[symbol_len] = (value, 0);
+        symbol_len += 1;
         left -= 1;
       }
       while left > 0 {
@@ -658,14 +672,15 @@ impl Header {
         };
         let taken = left.min(longest);
 
-        symbols.push((symbol, (taken - shortest.min(taken)) as u32));
+        symbols[symbol_len] = (symbol, (taken - shortest.min(taken)) as u8);
+        symbol_len += 1;
         left -= taken;
       }
     }
 
     let mut symbol_counts = [0; 19];
-    for (symbol, _) in &symbols {
-      symbol_counts[*symbol] += 1;
+    for &(symbol, _) in &symbols[..symbol_len] {
+      symbol_counts[usize::from(symbol)] += 1;
     }
     let code = Code::new(&symbol_counts, 7);
     let codes = CODE_LENGTH_ORDER
@@ -676,6 +691,7 @@ impl Header {
     Self {
       counts: [lengths.len(), distances.len(), codes],
       symbols,
+      symbol_len,
       code,
       symbol_counts,
     }
@@ -690,7 +706,7 @@ impl Header {
     }
   }
 
-  fn size(&self) -> u32 {
+  pub(super) fn size(&self) -> u32 {
     let extra: u32 = (16..19)
       .map(|symbol| self.symbol_counts[symbol] * Self::extra(symbol))
       .sum();
@@ -698,7 +714,7 @@ impl Header {
     14 + 3 * self.counts[2] as u32 + self.code.size(&self.symbol_counts) + extra
   }
 
-  fn write(&self, out: &mut BitWriter) {
+  pub(super) fn write(&self, out: &mut BitWriter) {
     let [lengths, distances, codes] = self.counts;
 
     out.put(
@@ -708,13 +724,14 @@ impl Header {
     for &symbol in &CODE_LENGTH_ORDER[..codes] {
       out.put(u32::from(self.code.lengths[symbol]), 3);
     }
-    for &(symbol, extra) in &self.symbols {
+    for &(symbol, extra) in &self.symbols[..self.symbol_len] {
+      let symbol = usize::from(symbol);
       out.put(
         u32::from(self.code.bits[symbol]),
         u32::from(self.code.lengths[symbol]),
       );
       out.put(
-        extra & ((1 << Self::extra(symbol)) - 1),
+        u32::from(extra) & ((1 << Self::extra(symbol)) - 1),
         Self::extra(symbol),
       );
     }
@@ -722,16 +739,16 @@ impl Header {
 }
 
 #[derive(Default)]
-struct BitWriter {
-  bytes: Vec<u8>,
-  bits: u64,
-  count: u32,
+pub(super) struct BitWriter {
+  pub(super) bytes: Vec<u8>,
+  pub(super) bits: u64,
+  pub(super) count: u32,
 }
 
 impl BitWriter {
   /// Writes the lowest `count` of `bits`, 32 at most.
   #[inline(always)]
-  fn put(&mut self, bits: u32, count: u32) {
+  pub(super) fn put(&mut self, bits: u32, count: u32) {
     self.bits |= u64::from(bits) << self.count;
     self.count += count;
     if self.count >= 32 {
@@ -743,7 +760,7 @@ impl BitWriter {
     }
   }
 
-  fn align(&mut self) {
+  pub(super) fn align(&mut self) {
     self
       .bytes
       .extend_from_slice(&self.bits.to_le_bytes()[..self.count.div_ceil(8) as usize]);
@@ -751,7 +768,7 @@ impl BitWriter {
     self.count = 0;
   }
 
-  fn stored(&mut self, bytes: &[u8], last: bool) {
+  pub(super) fn stored(&mut self, bytes: &[u8], last: bool) {
     let blocks = bytes.len().div_ceil(0xFFFF).max(1);
 
     for block in 0..blocks {
@@ -1034,8 +1051,7 @@ mod tests {
     }
     for limit in [7, 15] {
       let code = Code::new(&counts, limit);
-      let used: u32 = code
-        .lengths
+      let used: u32 = code.lengths[..counts.len()]
         .iter()
         .map(|&length| 1 << (limit - usize::from(length)))
         .sum();

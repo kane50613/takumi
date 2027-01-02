@@ -6,7 +6,7 @@ mod scanline;
 use std::{io, mem};
 
 pub use self::scanline::Pixels;
-use self::scanline::Scanlines;
+use self::scanline::{FilterMode, Scanlines};
 use crate::{
   content_key::ContentKey,
   resources::{
@@ -22,42 +22,57 @@ use crate::{
 #[derive(Clone, Copy)]
 pub struct PngEncoding {
   search: Search,
-  /// Whether each row takes the filter that suits it, in place of none.
-  adaptive: bool,
+  /// How each row is filtered before compression.
+  filter: FilterMode,
   /// Segments the image data deflates in at once.
   segments: usize,
 }
 
-/// Flat art deflates best unfiltered, where long runs repeat across rows.
+/// Flat art deflates best unfiltered with fast greedy matching.
 const FLAT_PNG: PngEncoding = PngEncoding {
   search: Search {
-    good: 4,
-    lazy: 8,
-    nice: 258,
-    chain: 128,
+    good: 3,
+    lazy: 0,
+    nice: 16,
+    chain: 2,
   },
-  adaptive: false,
+  filter: FilterMode::None,
   segments: 1,
 };
 
-/// [`FLAT_PNG`] without its last percents, which take long to find in the sample of a photograph.
-const FLAT_SAMPLE: PngEncoding = PngEncoding {
-  search: Search {
-    chain: 32,
-    ..FLAT_PNG.search
-  },
-  ..FLAT_PNG
-};
-
-/// Photographs deflate best filtered, and a short search already captures most of it.
-const PHOTO_PNG: PngEncoding = PngEncoding {
+/// Palette-indexed images insert deeper into the same fast hash tables.
+const INDEXED_PNG: PngEncoding = PngEncoding {
   search: Search {
     good: 4,
-    lazy: 4,
-    nice: 16,
-    chain: 6,
+    lazy: 12,
+    nice: 32,
+    chain: 2,
   },
-  adaptive: true,
+  filter: FilterMode::None,
+  segments: 1,
+};
+
+/// Smooth gradients and shaded UI deflate smaller and faster with horizontal Sub filtering.
+const SUB_PNG: PngEncoding = PngEncoding {
+  search: Search {
+    good: 8,
+    lazy: 0,
+    nice: 8,
+    chain: 2,
+  },
+  filter: FilterMode::Sub,
+  segments: 1,
+};
+
+/// Photographs deflate best adaptively filtered with uniform-byte run encoding and no hash tables.
+const PHOTO_PNG: PngEncoding = PngEncoding {
+  search: Search {
+    good: 0,
+    lazy: 0,
+    nice: 0,
+    chain: 0,
+  },
+  filter: FilterMode::Adaptive,
   segments: 1,
 };
 
@@ -81,32 +96,50 @@ impl PngEncoding {
 
   #[doc(hidden)]
   pub fn for_pixels_in(pixels: Pixels<'_>, cache: Option<&Cache>) -> Self {
-    let Some(sample) = pixels.sample() else {
-      return FLAT_PNG;
+    let Some((sample_buf, stride)) = pixels.sample_pairs() else {
+      return if pixels.color_type() == ColorType::Indexed {
+        INDEXED_PNG
+      } else {
+        FLAT_PNG
+      };
     };
+    let sample = pixels.with_data(&sample_buf);
     let size = |encoding: Self| encoding.encode_segments(sample, cache).len();
     if sample.color_type() == ColorType::Indexed {
-      return FLAT_PNG.with_segments(size(FLAT_PNG));
+      let sample_rle = PngEncoding {
+        filter: FilterMode::None,
+        ..PHOTO_PNG
+      };
+      return INDEXED_PNG.with_segments(size(sample_rle), stride);
     }
-    let (flat, photo) = crate::parallel::join(|| size(FLAT_SAMPLE), || size(PHOTO_PNG));
-    if photo < flat {
-      PHOTO_PNG.with_segments(photo)
+    let flat = size(FLAT_PNG);
+    if flat * 20 <= sample_buf.len() {
+      return FLAT_PNG.with_segments(flat, stride);
+    }
+    let sub = size(SUB_PNG);
+    if sub < flat && sub * 8 <= sample_buf.len() {
+      return SUB_PNG.with_segments(sub, stride);
+    }
+    let photo = size(PHOTO_PNG);
+    if photo < flat && photo < sub {
+      PHOTO_PNG.with_segments(photo, stride)
+    } else if sub < flat {
+      SUB_PNG.with_segments(sub, stride)
     } else {
-      FLAT_PNG.with_segments(flat)
+      FLAT_PNG.with_segments(flat, stride)
     }
   }
 
-  /// This encoding in the segments a 1-in-32 row sample deflating to `sample` bytes calls for.
-  fn with_segments(self, sample: usize) -> Self {
+  /// This encoding in the segments a 1-in-`stride` row sample deflating to `sample` bytes calls for.
+  fn with_segments(self, sample: usize, stride: usize) -> Self {
     PngEncoding {
-      segments: (sample * ROW_STRIDE / SEGMENT_OUTPUT).clamp(1, MAX_SEGMENTS),
+      segments: (sample * stride / SEGMENT_OUTPUT).clamp(1, MAX_SEGMENTS),
       ..self
     }
   }
 
   /// The zlib stream `pixels` deflate to under this encoding, in its segments at once.
   #[inline]
-  #[optimize(speed)]
   pub fn encode(self, pixels: Pixels<'_>) -> Vec<u8> {
     self.encode_in(pixels, None)
   }
@@ -114,17 +147,15 @@ impl PngEncoding {
   /// Encodes this PNG using the cache that painted its pixels, when available.
   #[doc(hidden)]
   #[inline]
-  #[optimize(speed)]
   pub fn encode_in(self, pixels: Pixels<'_>, cache: Option<&Cache>) -> Vec<u8> {
     self.encode_segments(pixels, cache)
   }
 
-  #[inline]
-  #[optimize(speed)]
+  #[inline(never)]
   fn encode_segments(self, pixels: Pixels<'_>, cache: Option<&Cache>) -> Vec<u8> {
-    let scanlines = Scanlines::new(pixels, self.adaptive);
+    let scanlines = Scanlines::new(pixels, self.filter);
     let key = |sample, primed: std::ops::Range<usize>, rows: std::ops::Range<usize>, last| {
-      let above = self.adaptive && primed.start > 0;
+      let above = self.filter == FilterMode::Adaptive && primed.start > 0;
       let raw = pixels.raw_rows(primed.start - usize::from(above)..rows.end);
       let content = if sample {
         let history = (!primed.is_empty()).then(|| pixels.raw_rows(primed.clone()));
@@ -141,7 +172,7 @@ impl PngEncoding {
         primed.len(),
         rows.len(),
         above,
-        self.adaptive,
+        self.filter as u8,
         self.search,
         last,
       ))
@@ -277,7 +308,10 @@ mod tests {
       }
     });
 
-    assert!(!PngEncoding::for_pixels(Pixels::rgba(&rgba, 256).unwrap()).adaptive);
+    assert_eq!(
+      PngEncoding::for_pixels(Pixels::rgba(&rgba, 256).unwrap()).filter,
+      super::FilterMode::None
+    );
   }
 
   #[test]
@@ -319,7 +353,7 @@ mod tests {
     });
     let encoding = PngEncoding::for_pixels(Pixels::rgba(&rgba, 1200).unwrap());
 
-    assert!(!encoding.adaptive);
+    assert_ne!(encoding.filter, super::FilterMode::Adaptive);
     assert_eq!(encoding.segments, MAX_SEGMENTS);
   }
 
@@ -335,7 +369,10 @@ mod tests {
       ]
     });
 
-    assert!(PngEncoding::for_pixels(Pixels::rgba(&rgba, 256).unwrap()).adaptive);
+    assert_ne!(
+      PngEncoding::for_pixels(Pixels::rgba(&rgba, 256).unwrap()).filter,
+      super::FilterMode::None
+    );
   }
 
   #[test]
