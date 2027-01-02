@@ -102,14 +102,11 @@ fn format_bytes(bytes: usize) -> String {
 }
 
 impl Files {
-  pub(crate) fn run(
+  fn load_for(
     &self,
     make_media: impl FnOnce(&Input) -> Media,
     deny_warnings: bool,
-    is_text: bool,
-    default_stdout: bool,
-    render: impl FnOnce(Loaded, &Media) -> Result<Rendered, Box<dyn Error>>,
-  ) -> Result<(), Box<dyn Error>> {
+  ) -> Result<Option<(Loaded, Media)>, Box<dyn Error>> {
     let Self { input, output } = self;
     let loaded = input.read()?;
 
@@ -180,7 +177,7 @@ impl Files {
         println!("{line}");
       }
 
-      return Ok(());
+      return Ok(None);
     }
 
     let mut warnings: Vec<_> = report
@@ -208,19 +205,36 @@ impl Files {
 
     log::info!(target: "takumi::resource", "images loaded: {}", images.len());
 
-    let rendered = render(
+    Ok(Some((
       Loaded {
         document,
         bands,
         fonts,
         images,
       },
-      &media,
-    )?;
+      media,
+    )))
+  }
+
+  pub(crate) fn run(
+    &self,
+    make_media: impl FnOnce(&Input) -> Media,
+    deny_warnings: bool,
+    is_text: bool,
+    default_stdout: bool,
+    render: impl FnOnce(Loaded, &Media) -> Result<Rendered, Box<dyn Error>>,
+  ) -> Result<(), Box<dyn Error>> {
+    let Some((loaded, media)) = self.load_for(make_media, deny_warnings)? else {
+      return Ok(());
+    };
+
+    let rendered = render(loaded, &media)?;
     log::info!(target: "takumi::render", "rendered {} bytes", rendered.bytes.len());
     Logger::deny_warnings(deny_warnings)?;
-    output.write(&rendered.bytes, is_text, default_stdout)?;
-    if let Some(path) = output.file_path() {
+    self
+      .output
+      .write(&rendered.bytes, is_text, default_stdout)?;
+    if let Some(path) = self.output.file_path() {
       report_written(
         &path.display().to_string(),
         rendered.detail.as_deref(),
@@ -228,6 +242,21 @@ impl Files {
       );
     }
     Ok(())
+  }
+
+  /// Loads resources like [`Files::run`] and hands the output target directly to a streaming
+  /// encoder (animated images or `ffmpeg` video).
+  pub(crate) fn run_streaming(
+    &self,
+    make_media: impl FnOnce(&Input) -> Media,
+    deny_warnings: bool,
+    render: impl FnOnce(Loaded, &Media, &OutputArgs) -> Result<(), Box<dyn Error>>,
+  ) -> Result<(), Box<dyn Error>> {
+    let Some((loaded, media)) = self.load_for(make_media, deny_warnings)? else {
+      return Ok(());
+    };
+
+    render(loaded, &media, &self.output)
   }
 }
 
