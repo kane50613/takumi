@@ -66,7 +66,7 @@ impl PaintTree {
 
 /// What `options.node` needs fetched before it paints; see [`Boxes::needs`].
 pub fn paint_tree_needs(options: RenderOptions<'_>) -> RenderNeeds {
-  options.into_render_tree().needs()
+  options.into_unculled_render_tree().needs()
 }
 
 /// Lays out `options.node` and records what painting it would draw.

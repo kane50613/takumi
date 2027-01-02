@@ -5,6 +5,8 @@ use typed_builder::TypedBuilder;
 #[cfg(test)]
 use crate::{resources::font::Fonts, viewport::Viewport};
 
+#[cfg(feature = "timeline")]
+use crate::timeline::TimedWindowValue;
 use crate::{
   budget::{Budget, STYLE_LIST_BYTES, SVG_PAINTED},
   diagnostics::{WarningKind, Warnings},
@@ -22,6 +24,7 @@ use crate::{
     AbsoluteColor, AnimationSpan, AppliedTextDecorations, ComputedStyle, MotionPaths,
     SizingContext, Style, StyleSheet, resolved_animation_spans,
   },
+  timeline::{TimedCull, TimedWindow},
 };
 
 /// Fonts, images, caches, warnings and the clock shared by a document.
@@ -50,6 +53,9 @@ pub struct RenderResources {
   style_lists: Budget,
   #[builder(default)]
   time_ms: u64,
+  /// Whether inactive timed subtrees (`data-start` / `data-duration`) are culled.
+  #[builder(default, setter(skip))]
+  pub(crate) cull_timed: TimedCull,
   /// The resources of the box an inline SVG draws in, whose time it reads.
   #[builder(default, setter(skip))]
   host: Option<Rc<RenderResources>>,
@@ -65,6 +71,8 @@ struct RenderProgress {
   inline_cache: InlineLayoutCache,
   /// What [`RenderResources::valid_until_ms`] returns.
   valid_until_ms: u64,
+  #[cfg(feature = "timeline")]
+  timed_windows: Vec<TimedWindowValue>,
 }
 
 impl Default for RenderProgress {
@@ -73,6 +81,8 @@ impl Default for RenderProgress {
       font_fallback_map: FontFallbackMap::default(),
       inline_cache: InlineLayoutCache::default(),
       valid_until_ms: u64::MAX,
+      #[cfg(feature = "timeline")]
+      timed_windows: Vec::new(),
     }
   }
 }
@@ -233,6 +243,8 @@ pub struct BoxStyle {
   pub(crate) control: Option<Control>,
   /// The pixel density of the image the box draws, which divides its natural size.
   pub(crate) image_density: f32,
+  /// Nearest enclosing timed window.
+  pub(crate) timed_window: TimedWindow,
   /// Whether an SVG drawn in this context is an `svg` element's content, which inherits the box's
   /// `color` as an inline `svg` does.
   #[cfg(feature = "svg")]
@@ -263,6 +275,7 @@ impl BoxStyle {
       is_rule: false,
       control: None,
       image_density: 1.0,
+      timed_window: TimedWindow::default(),
       #[cfg(feature = "svg")]
       svg_element: false,
     }
@@ -300,9 +313,78 @@ impl BoxStyle {
   /// Takes the time of `host`, so what reads it here ends the host's hold too.
   #[cfg(feature = "svg")]
   pub(crate) fn share_clock(&mut self, host: &Self) {
+    self.timed_window = host.timed_window.clone();
     if let Some(shared) = Rc::get_mut(&mut Rc::make_mut(&mut self.resolved).resources) {
       shared.host = Some(Rc::clone(&host.resources));
     }
+  }
+
+  /// Disables timed-subtree culling so every timed element stays in the tree for inspection.
+  #[doc(hidden)]
+  #[inline(always)]
+  pub fn disable_timed_culling(&mut self) {
+    TimedCull::disable_on(&mut self.resolved);
+  }
+
+  /// Returns this style with timed-subtree culling disabled.
+  #[doc(hidden)]
+  #[inline(always)]
+  pub fn without_timed_culling(mut self) -> Self {
+    TimedCull::disable_on(&mut self.resolved);
+    self
+  }
+
+  /// `(start_ms, end_ms)` of the nearest enclosing timed element (`(0, None)` when untimed).
+  #[doc(hidden)]
+  #[inline]
+  pub fn timed_window(&self) -> (u64, Option<u64>) {
+    self.timed_window.bounds(&self.resources)
+  }
+
+  /// Local animation time in milliseconds for this box's subtree clock.
+  #[inline(always)]
+  pub(crate) fn local_time_ms(&self) -> u64 {
+    self.timed_window.local_time_ms(&self.resources)
+  }
+}
+
+#[cfg(feature = "timeline")]
+impl RenderResources {
+  fn clock_owner(&self) -> &Self {
+    self.host.as_deref().map_or(self, Self::clock_owner)
+  }
+
+  /// Document animation time without invalidating [`Self::valid_until_ms`].
+  pub(crate) fn raw_time_ms(&self) -> u64 {
+    self.clock_owner().time_ms
+  }
+
+  /// Clamps [`Self::valid_until_ms`] so the frame does not hold past `until`.
+  pub(crate) fn hold_until(&self, until: u64) {
+    let mut progress = self.clock_owner().progress.borrow_mut();
+    progress.valid_until_ms = progress.valid_until_ms.min(until);
+  }
+
+  /// Restores [`Self::valid_until_ms`] after an internal probe pass.
+  pub(crate) fn restore_valid_until(&self, until: u64) {
+    self.clock_owner().progress.borrow_mut().valid_until_ms = until;
+  }
+
+  /// Registers resolved timed windows for boxes under this document and returns their base index.
+  pub(crate) fn register_timed_windows(
+    &self,
+    windows: impl IntoIterator<Item = TimedWindowValue>,
+  ) -> u32 {
+    let mut progress = self.clock_owner().progress.borrow_mut();
+    let base = progress.timed_windows.len() as u32;
+    progress.timed_windows.extend(windows);
+    base
+  }
+
+  /// Looks up a previously registered 1-based timed window index.
+  #[inline]
+  pub(crate) fn timed_window_value(&self, idx: u32) -> TimedWindowValue {
+    self.clock_owner().progress.borrow().timed_windows[idx as usize - 1]
   }
 }
 
@@ -465,6 +547,7 @@ impl BoxStyle {
       is_rule: false,
       control: None,
       image_density: 1.0,
+      timed_window: parent.timed_window.clone(),
       #[cfg(feature = "svg")]
       svg_element: false,
     }
@@ -479,6 +562,7 @@ impl BoxStyle {
       is_rule: false,
       control: None,
       image_density: 1.0,
+      timed_window: parent.timed_window.clone(),
       #[cfg(feature = "svg")]
       svg_element: false,
     }

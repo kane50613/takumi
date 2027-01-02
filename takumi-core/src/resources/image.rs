@@ -795,7 +795,7 @@ impl ImageSource {
         };
         match time_ms {
           Some(time) => sample(time).0,
-          None => host.resources.sample_time(sample),
+          None => host.timed_window.sample_time(&host.resources, sample),
         }
       }
       Self::Encoded(image) => {

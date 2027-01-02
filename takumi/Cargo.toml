@@ -31,7 +31,16 @@ default-features = false
 optional = true
 
 [features]
-default = ["raster-backend", "woff2", "woff", "svg-source", "image-decoding", "rayon", "font-face"]
+default = [
+  "raster-backend",
+  "woff2",
+  "woff",
+  "svg-source",
+  "image-decoding",
+  "rayon",
+  "font-face",
+  "timeline",
+]
 raster-backend = ["dep:takumi-raster"]
 # Expose the backend crates wholesale under `takumi::unstable`. Everything behind
 # this flag is implementation surface with no semver guarantee.
@@ -51,6 +60,8 @@ pages = ["takumi-raster?/pages", "takumi-svg?/pages"]
 from-html = ["takumi-core/html"]
 # `@font-face` rules, whose files `needs` reports and `Fonts::load_font_file` takes.
 font-face = ["takumi-core/font-face"]
+# Timed subtrees (`data-start` and `data-duration`) for multi-scene films and animations.
+timeline = ["takumi-core/timeline", "takumi-raster?/timeline"]
 
 [dev-dependencies]
 criterion.workspace = true

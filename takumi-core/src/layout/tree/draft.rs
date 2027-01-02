@@ -17,6 +17,7 @@ use crate::{
   layout_unit::BoxStrut,
   sort_key::sort_by_key,
   style::{Display, Position, TextBoxTrim},
+  timeline::TimedSchedule,
 };
 
 /// A box in a [`BoxBuilder`].
@@ -35,13 +36,21 @@ struct Draft {
 pub struct BoxBuilder {
   drafts: Vec<Draft>,
   pub(super) generated_text: Budget,
+  pub(super) timed_windows: TimedSchedule,
 }
 
 impl Default for BoxBuilder {
   fn default() -> Self {
+    Self::with_schedule(TimedSchedule::default())
+  }
+}
+
+impl BoxBuilder {
+  pub(super) fn with_schedule(timed_windows: TimedSchedule) -> Self {
     Self {
       drafts: Vec::new(),
       generated_text: Budget::new(GENERATED_TEXT_BYTES),
+      timed_windows,
     }
   }
 }
@@ -194,7 +203,9 @@ impl BoxBuilder {
       .collect();
 
     others.reverse();
-    (list(self.drafts, has_background), others)
+    let mut root_boxes = list(self.drafts, has_background);
+    root_boxes.timed_windows = self.timed_windows;
+    (root_boxes, others)
   }
 
   /// Gives `root` and what it holds the next places in document order, with the background of the
@@ -307,6 +318,7 @@ fn list(drafts: Vec<Draft>, has_background: bool) -> Boxes {
     layout_children: Vec::new(),
     layout_styles: Vec::new(),
     canvas_background: None,
+    timed_windows: TimedSchedule::default(),
   };
   let background = has_background.then(|| boxes.boxes.pop()).flatten();
 

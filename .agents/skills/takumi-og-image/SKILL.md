@@ -12,6 +12,7 @@ Takumi lays out templates the way Chromium does, without a headless browser. The
 - **HTML file, SVG file, build script, or URL** -> use the `takumi` CLI (`takumi` or `bunx @takumi-rs/cli`). No package install or server code is needed:
   ```sh
   takumi card.html -o card.png --width 1200 --height 630 --dpr 2
+  takumi film.html -o film.mp4   # @keyframes + data-start/data-duration scenes
   takumi icon.svg -o icon.png --width 512
   takumi report.html -o page-%d.png --dpr 2
   ```

@@ -4,6 +4,7 @@ mod completions;
 mod css;
 mod css_and_fonts;
 mod document;
+mod films;
 mod golden;
 mod listing;
 mod log;

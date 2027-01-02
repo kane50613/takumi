@@ -300,7 +300,7 @@ impl BoxStyle {
       ElementAnimations::new(
         &base,
         self.resources.stylesheet(),
-        self.resources.time_ms(),
+        self.local_time_ms(),
         &base_sizing,
       )
     });

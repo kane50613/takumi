@@ -58,6 +58,34 @@ To supply your own `ffmpeg` flags, stream APNG to standard output and pipe it di
 takumi promo.html -o - --format apng | ffmpeg -i - -pix_fmt yuv420p out.mp4
 ```
 
+## Multi-scene films in one HTML file [#multi-scene-films]
+
+Split one HTML document into timed scenes with `data-start` and `data-duration` attributes. Styles, `@font-face` rules, CSS variables, and shared layers such as a background or corner logo stay in the same file without repeating them across documents.
+
+```html title="climb.html"
+<section id="plain" data-duration="3.4">
+  <div class="sky"></div>
+  <div class="palms"></div>
+</section>
+<section id="forest" data-start="plain - 0.6" data-duration="4">
+  <div class="cedars"></div>
+</section>
+<section id="top" data-start="forest - 0.05" data-duration="4.7">
+  <div class="clouds"></div>
+</section>
+
+<div class="train"></div>
+<p class="place" data-start="0" data-duration="2.9">Chiayi</p>
+<p class="place" data-start="3.5" data-duration="3.1">Fenqihu</p>
+<p class="place" data-start="7.9" data-duration="3.5">Alishan</p>
+```
+
+- `data-duration` sets a scene's length in seconds (`"3"`, `"0.5"`, `"3s"`, or `"500ms"`). When you leave it out, the element lasts as long as its own CSS animations (finite animations govern, falling back to one cycle of the longest infinite loop) or the latest end of its timed children. A static element with only `data-start` stays visible until its timed parent or the film ends.
+- `data-start` accepts a time in seconds, another timed element's `id` (`"plain"` starts when `plain` ends), or an `id` with an offset (`"plain - 0.6"`, `"plain + 1"`). When you leave it out, the element starts when the preceding timed sibling under the same parent ends, or at `0` for the first.
+- A timed element exists in layout only during its half-open window `[start, end)`. Sequential scenes need no `position: absolute`. Overlapping scenes (`data-start="plain - 0.6"`) share the stage during the overlap, so place overlapping scenes in the same frame with `position: absolute; inset: 0` or `display: grid` with `grid-area: 1 / 1`.
+- Inside a timed element, CSS animations, animated images, inline SVGs, and nested timed children count from `0` at that element's start. Nested timed children are clipped to their parent's window.
+- Elements without `data-start` or `data-duration` (such as `.train` above) stay active for the whole film or their enclosing timed parent. Timed elements work in the CLI (`takumi climb.html -o climb.mp4`, `--sheet`, `--at`, `.gif`, `.apng`, `.webp`), in Node (`@takumi-rs/core`), and in Rust. They are not included in the WebAssembly build (`@takumi-rs/wasm`) yet.
+
 ## An animated image with `renderAnimation()`
 
 `scenes` play one after another. Each starts its timeline at 0, with no tween between them. CSS from a `<style>` tag applies to every scene, so give keyframes different names.

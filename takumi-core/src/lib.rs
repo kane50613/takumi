@@ -97,6 +97,7 @@ pub mod skcms;
 pub(crate) mod sort_key;
 /// CSS value types, parsing, and the cascade.
 pub mod style;
+mod timeline;
 pub mod units;
 /// Viewport dimensions and device-pixel-ratio resolution.
 pub mod viewport;

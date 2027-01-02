@@ -119,7 +119,18 @@ pub(crate) fn render_contact_sheet(
   count: u32,
 ) -> Result<Bitmap, Box<dyn Error>> {
   let times = sample_times(job.window, count);
-  let Some((&first_time, rest_times)) = times.split_first() else {
+  let window_end = job.window.start_ms.saturating_add(job.window.duration_ms);
+  let render_times: Vec<u64> = times
+    .iter()
+    .map(|&time_ms| {
+      if job.summary.has_timed_elements && time_ms == window_end && time_ms > job.window.start_ms {
+        time_ms - 1
+      } else {
+        time_ms
+      }
+    })
+    .collect();
+  let Some((&first_time, rest_times)) = render_times.split_first() else {
     return Err("contact sheet had no frames to render".into());
   };
 
