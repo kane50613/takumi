@@ -12,7 +12,9 @@ use takumi::{
 use takumi_core::resources::image_buffer::ImageBuffer;
 
 use crate::{
-  animation::timeline::{AnimationJob, TimelineWindow, format_duration, format_timestamp},
+  animation::timeline::{
+    AnimationJob, TimelineSummary, TimelineWindow, format_duration, format_timestamp,
+  },
   input::DEFAULT_FONT,
 };
 
@@ -112,6 +114,27 @@ pub(crate) fn sample_times(window: TimelineWindow, count: u32) -> Vec<u64> {
     .collect()
 }
 
+/// Timestamps rendered for contact-sheet tiles; steps back 1 ms only when a timed element sets the
+/// window endpoint so ordinary animations keep their inclusive end frame.
+pub(crate) fn render_sample_times(
+  window: TimelineWindow,
+  summary: &TimelineSummary,
+  times: &[u64],
+) -> Vec<u64> {
+  let window_end = window.start_ms.saturating_add(window.duration_ms);
+  let step_back_end = summary.max_timed_end_ms == Some(window_end) && window_end > window.start_ms;
+  times
+    .iter()
+    .map(|&time_ms| {
+      if step_back_end && time_ms == window_end {
+        time_ms - 1
+      } else {
+        time_ms
+      }
+    })
+    .collect()
+}
+
 /// Renders `count` evenly spaced frames in parallel, scaling each down to thumbnail size on its
 /// worker thread, and lays them out as a single labeled contact sheet bitmap using takumi itself.
 pub(crate) fn render_contact_sheet(
@@ -119,7 +142,8 @@ pub(crate) fn render_contact_sheet(
   count: u32,
 ) -> Result<Bitmap, Box<dyn Error>> {
   let times = sample_times(job.window, count);
-  let Some((&first_time, rest_times)) = times.split_first() else {
+  let render_times = render_sample_times(job.window, &job.summary, &times);
+  let Some((&first_time, rest_times)) = render_times.split_first() else {
     return Err("contact sheet had no frames to render".into());
   };
 
@@ -298,7 +322,35 @@ pub(crate) fn render_contact_sheet(
 #[cfg(test)]
 mod tests {
   use super::*;
-  use crate::animation::timeline::TimelineSummary;
+
+  #[test]
+  fn render_sample_times_only_steps_back_when_timed_element_ends_window() {
+    let timed_ends_earlier = TimelineSummary {
+      max_finite_end_ms: Some(1000),
+      max_timed_end_ms: Some(100),
+      has_timed_elements: true,
+      ..TimelineSummary::default()
+    };
+    let window = TimelineWindow::resolve(0, None, None, 30, &timed_ends_earlier).unwrap();
+    let times = sample_times(window, 3);
+    assert_eq!(
+      render_sample_times(window, &timed_ends_earlier, &times),
+      vec![0, 500, 1000]
+    );
+
+    let timed_sets_end = TimelineSummary {
+      max_finite_end_ms: Some(1000),
+      max_timed_end_ms: Some(1000),
+      has_timed_elements: true,
+      ..TimelineSummary::default()
+    };
+    let timed_window = TimelineWindow::resolve(0, None, None, 30, &timed_sets_end).unwrap();
+    let timed_times = sample_times(timed_window, 3);
+    assert_eq!(
+      render_sample_times(timed_window, &timed_sets_end, &timed_times),
+      vec![0, 500, 999]
+    );
+  }
 
   #[test]
   fn sample_times_span_window_inclusively() {

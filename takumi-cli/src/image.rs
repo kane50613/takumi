@@ -281,7 +281,7 @@ fn draw_image(
   format: ImageFormat,
 ) -> Result<Rendered, Box<dyn Error>> {
   let (boxes, warnings) = match (screen, at_ms) {
-    (Some(screen), Some(0)) => (screen.tree, screen.warnings),
+    (Some(screen), Some(0)) if !screen.tree.has_timed_elements() => (screen.tree, screen.warnings),
     (Some(_), Some(time_ms)) | (None, Some(time_ms)) => {
       let mut options = document.render_options(viewport, &fonts, images);
       options.time_ms = time_ms;
@@ -290,7 +290,7 @@ fn draw_image(
     }
     (Some(screen), None) => {
       let time_ms = inspect_boxes(&screen.tree).settled_time_ms();
-      if time_ms == 0 {
+      if time_ms == 0 && !screen.tree.has_timed_elements() {
         (screen.tree, screen.warnings)
       } else {
         let mut options = document.render_options(viewport, &fonts, images);
@@ -302,9 +302,9 @@ fn draw_image(
     (None, None) => {
       let options = document.render_options(viewport, &fonts, images.clone());
       let warnings = options.warnings.clone();
-      let boxes = options.into_render_tree();
+      let boxes = options.into_unculled_render_tree();
       let time_ms = inspect_boxes(&boxes).settled_time_ms();
-      if time_ms == 0 {
+      if time_ms == 0 && !boxes.has_timed_elements() {
         (boxes, warnings)
       } else {
         let mut options = document.render_options(viewport, &fonts, images);

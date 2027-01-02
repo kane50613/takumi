@@ -95,8 +95,8 @@ impl PaintArgs {
        },
        _| {
         let (boxes, warnings) = match screen {
-          Some(screen) => (screen.tree, screen.warnings),
-          None => {
+          Some(screen) if !screen.tree.has_timed_elements() => (screen.tree, screen.warnings),
+          _ => {
             let options = document.render_options(viewport, &fonts, images);
             let warnings = options.warnings.clone();
             (options.into_render_tree(), warnings)

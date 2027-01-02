@@ -1161,14 +1161,15 @@ impl crate::tree::PrintPrep {
     if has_counters {
       crate::counters::substitute_counter_characters(&mut node);
     }
-    let boxes = Boxes::from_initial_containing_block(
-      &document.root_style(viewport),
-      crate::tree::fill_root(node, viewport),
-    );
+    let mut style = document.root_style(viewport);
+    style.disable_timed_culling();
+    let boxes =
+      Boxes::from_initial_containing_block(&style, crate::tree::fill_root(node, viewport));
     let needs = boxes.needs();
     let prep = Self {
       prebuilt: (frame_ok && !has_counters).then_some((viewport, time_ms, boxes)),
       settle: None,
+      unculled: false,
     };
     (prep, needs)
   }
