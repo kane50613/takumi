@@ -1,9 +1,10 @@
 //! CSS animation timeline inspection, time parsing, and parallel deduplicating frame streaming.
 
 use std::{
-  collections::VecDeque,
+  collections::{HashSet, VecDeque},
   error::Error,
   num::NonZeroUsize,
+  ptr,
   sync::{
     Arc, Condvar, Mutex,
     atomic::{AtomicBool, Ordering},
@@ -361,12 +362,10 @@ pub(crate) fn worker_count(frame_count: usize) -> usize {
 /// Returns the default settled timestamp across one or more styled box trees.
 pub(crate) fn settled_time_for_boxes(trees: &[&Boxes]) -> u64 {
   let mut summary = TimelineSummary::default();
-  for (index, boxes) in trees.iter().enumerate() {
-    // Pages share the tree of a header or footer that looks the same on them.
-    if !trees[..index]
-      .iter()
-      .any(|seen| std::ptr::eq(*seen, *boxes))
-    {
+  // Pages share the tree of a header or footer that looks the same on them.
+  let mut seen = HashSet::new();
+  for &boxes in trees {
+    if seen.insert(ptr::from_ref(boxes)) {
       collect_boxes(boxes, &mut summary);
     }
   }

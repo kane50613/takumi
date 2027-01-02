@@ -25,7 +25,8 @@ use crate::{
   },
   paint_chunk::{ChunkPart, PaintChunk},
   paint_property::{
-    ClipId, ContainerContents, LineClampFloatClip, NodeProperties, PropertyState, PropertyTrees,
+    BoxGeometry, ClipId, ContainerContents, LineClampFloatClip, NodeProperties, PropertyState,
+    PropertyTrees,
   },
   painter::OwnContent,
   painter::{BoxPainter, OverflowClip},
@@ -417,8 +418,11 @@ fn build_layers<'a>(
       state,
       &current.subtree(),
       &current.context,
-      layout,
-      current_transform,
+      BoxGeometry {
+        layout,
+        transform: current_transform,
+        paint_offset: child_base.paint_offset,
+      },
       overflow_clip,
     );
 
