@@ -1,0 +1,148 @@
+---
+title: An animated README banner in 64 KB
+description: Our README banner was a 720 KB WebP. It is now an SVG with twelve drawings in it, made from JSX and a few CSS keyframes. Here is how to make one.
+date: 2026-12-28
+authors: [kane]
+tags: [Tech]
+image: /blog/animated-readme/cover.webp
+---
+
+![The word TAKUMI in six tiles. Each tile slides away to show an invoice, a chart, a ticket and other small drawings.](/blog/animated-readme/banner.svg)
+
+The old banner at the top of our README was an animated WebP of 720 KB. I asked Claude whether a new one could show more and weigh less. "It doesn't have to be WebP, maybe a GIF works too? Be creative."
+
+It came back with an SVG. The file is 64 KB, and GitHub sends it as 18 KB with gzip. It runs for 13 seconds, holds two drawings behind every letter, and stays sharp at any size. Takumi draws the parts from JSX, and CSS inside the file moves them.
+
+You can make one for your own project in about 60 lines.
+
+## What a README allows
+
+GitHub removes scripts and styles from a README, but it does show images, and an SVG file is an image. CSS animations inside it keep running.
+
+A browser is strict with an SVG in an `<img>` tag, though. It [runs no scripts and loads no other files](https://developer.mozilla.org/en-US/docs/Web/SVG/Guides/SVG_as_an_image). A web font is another file, so text in the SVG falls back to whatever the reader has installed.
+
+`renderSvg` gets around that by turning every letter into a shape. The file needs no font, and it looks the same for everyone.
+
+## Draw each scene with JSX
+
+This banner has three scenes with one line of text each. Put anything you like in there: a chart, your latest release, a price.
+
+```sh
+bun add takumi-js react
+```
+
+```tsx title="banner.tsx"
+import { renderSvg } from "takumi-js";
+
+const width = 960;
+const height = 240;
+
+const scenes = [
+  { text: "Invoices", color: "#121212", background: "#ffb0d3" },
+  { text: "Tickets", color: "#ffffff", background: "#121212" },
+  { text: "Share cards", color: "#121212", background: "#ff6038" },
+];
+
+type Scene = (typeof scenes)[number];
+
+async function draw({ text, color, background }: Scene, index: number) {
+  const svg = await renderSvg(
+    <div
+      style={{
+        display: "flex",
+        width: "100%",
+        height: "100%",
+        alignItems: "center",
+        padding: "0 64px",
+        fontSize: 120,
+        fontWeight: 700,
+        letterSpacing: "-0.05em",
+        color,
+        background,
+      }}
+    >
+      {text}
+    </div>,
+    { width, height },
+  );
+
+  return svg
+    .replace("<svg", `<svg y="${index * height}"`)
+    .replace(/(id="|href="#|url\(#)/g, `$1s${index}-`);
+}
+```
+
+Two replacements at the end make the drawings fit into one file. The first moves each scene below the one before it. The second renames the ids. Every drawing calls its first letter shape `g0`, so without new names all three scenes would show the letters of the first.
+
+## Move them with keyframes
+
+The scenes now stand in one tall strip. The banner is a window that shows one of them, and the animation pulls the strip up.
+
+```tsx title="banner.tsx"
+// The first scene again at the end, so the loop has no jump.
+const frames = await Promise.all([...scenes, scenes[0]].map(draw));
+
+const part = 100 / scenes.length;
+const stops = scenes.map(
+  (_, index) =>
+    `${index * part}%,${(index + 0.8) * part}%{transform:translateY(${-index * height}px)}`,
+);
+
+const css = `
+@keyframes slide{${stops.join("")}to{transform:translateY(${-scenes.length * height}px)}}
+.strip{animation:slide ${scenes.length * 2.5}s cubic-bezier(.6,0,.3,1) infinite}
+@media(prefers-reduced-motion:reduce){.strip{animation:none}}`;
+
+await Bun.write(
+  "banner.svg",
+  `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 ${width} ${height}"><style>${css}</style><g class="strip">${frames.join("")}</g></svg>`,
+);
+```
+
+Run it with `bun banner.tsx`:
+
+![A banner that slides from Invoices to Tickets to Share cards and back to Invoices.](/blog/animated-readme/example.svg)
+
+This file is 13 KB, or 3 KB with gzip. Add it to the README like any other picture:
+
+```md
+![Invoices, tickets and share cards](./banner.svg)
+```
+
+The alternative text matters here. It is all that a screen reader gets.
+
+## Loop without a jump
+
+An animation that repeats goes from its last frame straight to its first. If the two differ, the reader sees a jump.
+
+That is why the strip ends with a second copy of the first scene. When the animation starts over, the picture on screen is the same one.
+
+## Start small
+
+Our first version stood still for three seconds, and then all six tiles moved almost at once. "Should it move from the start? Otherwise it might startle people, I'm not sure," I wrote.
+
+Now one letter goes after half a second, and the others follow 0.2 seconds apart. A small `animation-delay` for each part is enough:
+
+```css
+.strip {
+  animation: slide 13s cubic-bezier(0.6, 0, 0.3, 1) var(--delay) infinite;
+}
+```
+
+I also had the loop cut from 20 seconds to 13, because it took too long to get to the second drawing.
+
+Some people have asked their system for less motion. The `prefers-reduced-motion` rule in the example shows them the first scene and leaves it there, so make that scene the one that says the most.
+
+## Two details
+
+**Thin lines between the tiles.** Two shapes that meet on an exact edge can let the background through, and ours did. The tiles are now 161 pixels wide and 160 apart, so they overlap a little.
+
+**Movement that leaves its tile.** Something that slides or bounces can end up in the tile beside it. Put every scene into its own `<svg>` with a width and a height. It cuts off what is outside.
+
+## When a GIF or a WebP is better
+
+- **Photos.** An SVG has to carry the whole photo inside it. The file gets large, and you gain nothing.
+- **Link previews and email.** Most of them don't show SVG. Use a PNG, or a GIF if it has to move.
+- **Movement that changes the layout.** CSS can slide, turn and fade the parts. If the text has to wrap in a new way while it moves, [render an animation](/docs/animation) and let Takumi lay out every frame.
+
+Our banner is [one script](https://github.com/kane50613/takumi/blob/master/example/twitter-images/readme-banner.tsx) of about 540 lines, and most of them are the twelve drawings. Take what you need from it.
