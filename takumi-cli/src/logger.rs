@@ -37,6 +37,9 @@ static LISTING: AtomicBool = AtomicBool::new(false);
 /// The distinct warnings the command has raised, which `-q` hides and still counts.
 static WARNINGS: AtomicUsize = AtomicUsize::new(0);
 
+/// Whether `-q` was passed, hiding warnings and the completion summary line.
+static QUIET: AtomicBool = AtomicBool::new(false);
+
 /// The failure `--deny-warnings` turns a command's warnings into.
 #[derive(Debug)]
 pub(crate) struct DeniedWarnings(usize);
@@ -72,6 +75,7 @@ impl Logger {
       None => LevelFilter::Warn,
     };
 
+    QUIET.store(quiet, Ordering::Relaxed);
     log::set_logger(Box::leak(Box::new(Self {
       started: Instant::now(),
       quiet,
@@ -88,6 +92,16 @@ impl Logger {
       count if deny && count > 0 => Err(DeniedWarnings(count)),
       _ => Ok(()),
     }
+  }
+
+  /// Whether `-q` / `--quiet` was passed.
+  pub(crate) fn is_quiet() -> bool {
+    QUIET.load(Ordering::Relaxed)
+  }
+
+  /// The number of distinct warnings raised so far.
+  pub(crate) fn warnings() -> usize {
+    WARNINGS.load(Ordering::Relaxed)
   }
 
   /// Stops warning of missing font families, which listing resources makes up.

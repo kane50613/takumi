@@ -10,13 +10,13 @@ use takumi::prelude::{
 };
 use takumi_pdf::{
   Attachment, AttachmentRelationship, PageOptions, PageRange, PdfDate, PdfError, PdfMetadata,
-  PdfOptions, PdfStandard, Tagging, UncoveredText, render as render_pdf,
+  PdfOptions, PdfStandard, Tagging, UncoveredText, render_document as render_pdf,
 };
 
 use crate::{
   document::Document,
   input::UsageError,
-  product::{Files, Loaded, Media},
+  product::{Files, Loaded, Media, Rendered},
 };
 
 #[derive(clap::Args)]
@@ -498,7 +498,7 @@ impl PdfFlags {
     }: Loaded,
     standard: PdfStandard,
     tagged: Tagging,
-  ) -> Result<Vec<u8>, Box<dyn Error>> {
+  ) -> Result<Rendered, Box<dyn Error>> {
     let metadata = self.metadata(&mut document);
     let attachments = self
       .attachments
@@ -527,12 +527,24 @@ impl PdfFlags {
     let rendered = render_pdf(options);
 
     crate::logger::print(&warnings);
-    rendered.map_err(|error| match error {
-      PdfError::UncoveredCharacters(characters) => format!(
-        "no font draws {characters}. Pass a font that does with `--font`, check the `font-family` of that text, or pass `--uncovered-text placeholder` to render without them."
-      )
-      .into(),
-      error => error.into(),
+    let rendered = rendered.map_err(|error| -> Box<dyn Error> {
+      match error {
+        PdfError::UncoveredCharacters(characters) => format!(
+          "no font draws {characters}. Pass a font that does with `--font`, check the `font-family` of that text, or pass `--uncovered-text placeholder` to render without them."
+        )
+        .into(),
+        error => error.into(),
+      }
+    })?;
+    let pages = rendered.page_count;
+    let detail = Some(format!(
+      "{pages} {}",
+      if pages == 1 { "page" } else { "pages" }
+    ));
+
+    Ok(Rendered {
+      bytes: rendered.bytes,
+      detail,
     })
   }
 }

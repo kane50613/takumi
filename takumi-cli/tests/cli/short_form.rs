@@ -133,9 +133,14 @@ fn removed_image_and_pdf_commands_fail_with_one_line() {
 fn common_flag_mistakes_name_the_right_flag() {
   for (wrong, right) in [
     ("--landscape", "--page \"A4 landscape\""),
-    ("--scale", "--dpr"),
-    ("--page-size", "--page"),
-    ("--size", "--page"),
+    ("--scale", "--dpr <n>"),
+    ("--page-size", "--page <size>"),
+    ("--size", "--page <size>"),
+    ("--fonts", "--font <file or dir>"),
+    ("--font-dir", "--font <file or dir>"),
+    ("--strict", "--deny-warnings"),
+    ("--transparent", "transparent"),
+    ("-w", "--width"),
   ] {
     let output = Command::new(env!("CARGO_BIN_EXE_takumi"))
       .args(["page.html", "-o", "page.pdf", wrong])
@@ -145,6 +150,15 @@ fn common_flag_mistakes_name_the_right_flag() {
     assert_eq!(output.status.code(), Some(2), "{wrong}: {stderr}");
     assert!(stderr.contains(right), "{wrong}: {stderr}");
   }
+
+  let render_sub = Command::new(env!("CARGO_BIN_EXE_takumi"))
+    .args(["render", "card.html", "-o", "card.png"])
+    .output()
+    .expect("runs takumi");
+  let stderr = String::from_utf8_lossy(&render_sub.stderr);
+  assert_eq!(render_sub.status.code(), Some(2), "{stderr}");
+  assert!(stderr.contains("takumi card.html -o card.png"), "{stderr}");
+  assert!(stderr.contains("takumi render"), "{stderr}");
 }
 
 #[test]
@@ -319,4 +333,194 @@ fn the_replacement_of_a_removed_pdf_command_keeps_the_format() {
 
   assert!(message(&["pdf", "a.html", "-o", "-"]).ends_with("`takumi a.html -o - --format pdf`."));
   assert!(message(&["pdf", "a.html", "-o", "a.pdf"]).ends_with("`takumi a.html -o a.pdf`."));
+}
+
+#[test]
+fn writes_one_line_summary_to_stderr_and_respects_quiet_and_stdout() {
+  let dir = TempDir::new("stderr-summary");
+  fs::write(
+    dir.join("card.html"),
+    "<div style='width:200px;height:100px;background:#0f172a'>Hi</div>",
+  )
+  .unwrap();
+  fs::write(
+    dir.join("report.html"),
+    "<p>One</p><p style='break-before:page'>Two</p><p style='break-before:page'>Three</p>",
+  )
+  .unwrap();
+  fs::write(dir.join("warn.html"), "<p style='colr:red'>Hi</p>").unwrap();
+
+  let png = dir.takumi(&[
+    "card.html",
+    "-o",
+    "card.png",
+    "--width",
+    "200",
+    "--height",
+    "100",
+  ]);
+  let png_err = String::from_utf8_lossy(&png.stderr);
+  assert!(png.status.success(), "{png_err}");
+  assert!(png.stdout.is_empty());
+  assert!(
+    png_err.trim().starts_with("wrote card.png (200x100, "),
+    "{png_err}"
+  );
+  assert_eq!(png_err.lines().count(), 1, "{png_err}");
+
+  let pdf = dir.takumi(&["report.html", "-o", "report.pdf"]);
+  let pdf_err = String::from_utf8_lossy(&pdf.stderr);
+  assert!(pdf.status.success(), "{pdf_err}");
+  assert!(pdf.stdout.is_empty());
+  assert!(
+    pdf_err.trim().starts_with("wrote report.pdf (3 pages, "),
+    "{pdf_err}"
+  );
+  assert_eq!(pdf_err.lines().count(), 1, "{pdf_err}");
+
+  let svg = dir.takumi(&[
+    "card.html",
+    "-o",
+    "card.svg",
+    "--width",
+    "200",
+    "--height",
+    "100",
+  ]);
+  let svg_err = String::from_utf8_lossy(&svg.stderr);
+  assert!(svg.status.success(), "{svg_err}");
+  assert!(
+    svg_err.trim().starts_with("wrote card.svg (200x100, "),
+    "{svg_err}"
+  );
+
+  let warned = dir.takumi(&[
+    "warn.html",
+    "-o",
+    "warn.png",
+    "--width",
+    "200",
+    "--height",
+    "100",
+  ]);
+  let warned_err = String::from_utf8_lossy(&warned.stderr);
+  assert!(warned.status.success(), "{warned_err}");
+  assert!(
+    warned_err.trim_end().ends_with(", 1 warning)"),
+    "{warned_err}"
+  );
+
+  let quiet = dir.takumi(&[
+    "-q",
+    "card.html",
+    "-o",
+    "quiet.png",
+    "--width",
+    "200",
+    "--height",
+    "100",
+  ]);
+  assert!(quiet.status.success());
+  assert!(
+    quiet.stderr.is_empty(),
+    "{}",
+    String::from_utf8_lossy(&quiet.stderr)
+  );
+
+  let stdout_png = dir.takumi(&[
+    "card.html",
+    "-o",
+    "-",
+    "--format",
+    "png",
+    "--width",
+    "200",
+    "--height",
+    "100",
+  ]);
+  assert!(stdout_png.status.success());
+  assert!(stdout_png.stdout.starts_with(b"\x89PNG"));
+  assert!(
+    stdout_png.stderr.is_empty(),
+    "{}",
+    String::from_utf8_lossy(&stdout_png.stderr)
+  );
+
+  let paint_stdout = dir.takumi(&["paint", "card.html"]);
+  assert!(paint_stdout.status.success());
+  assert!(
+    paint_stdout.stderr.is_empty(),
+    "{}",
+    String::from_utf8_lossy(&paint_stdout.stderr)
+  );
+
+  let paint_file = dir.takumi(&["paint", "card.html", "-o", "paint.txt"]);
+  let paint_err = String::from_utf8_lossy(&paint_file.stderr);
+  assert!(paint_file.status.success(), "{paint_err}");
+  assert!(
+    paint_err.trim().starts_with("wrote paint.txt ("),
+    "{paint_err}"
+  );
+}
+
+#[test]
+fn svg_input_scales_cleanly_with_width_and_keeps_natural_size() {
+  let dir = TempDir::new("svg-scaling");
+  let cases = [
+    (
+      "vb.svg",
+      r##"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 120 80"><rect width="120" height="80" fill="#ff0000"/></svg>"##,
+    ),
+    (
+      "wh.svg",
+      r##"<svg xmlns="http://www.w3.org/2000/svg" width="120" height="80"><rect width="120" height="80" fill="#00ff00"/></svg>"##,
+    ),
+    (
+      "wh_vb.svg",
+      r##"<svg xmlns="http://www.w3.org/2000/svg" width="120" height="80" viewBox="0 0 120 80"><rect width="120" height="80" fill="#0000ff"/></svg>"##,
+    ),
+    (
+      "pct.svg",
+      r##"<?xml version="1.0"?><svg xmlns="http://www.w3.org/2000/svg" width="100%" height="100%" viewBox="0 0 120 80"><rect width="120" height="80" fill="#ff00ff"/></svg>"##,
+    ),
+  ];
+
+  for (name, markup) in cases {
+    fs::write(dir.join(name), markup).unwrap();
+
+    let natural_out = format!("{name}.natural.png");
+    let natural = dir.takumi(&[name, "-o", &natural_out]);
+    assert!(
+      natural.status.success(),
+      "{name} natural: {}",
+      String::from_utf8_lossy(&natural.stderr)
+    );
+    let natural_png = fs::read(dir.join(&natural_out)).unwrap();
+    assert_eq!(
+      natural_png[16..24],
+      [0, 0, 0, 120, 0, 0, 0, 80],
+      "{name} natural"
+    );
+
+    let scaled_out = format!("{name}.scaled.png");
+    let scaled = dir.takumi(&[name, "-o", &scaled_out, "--width", "240"]);
+    assert!(
+      scaled.status.success(),
+      "{name} scaled: {}",
+      String::from_utf8_lossy(&scaled.stderr)
+    );
+    let scaled_png = fs::read(dir.join(&scaled_out)).unwrap();
+    assert_eq!(
+      scaled_png[16..24],
+      [0, 0, 0, 240, 0, 0, 0, 160],
+      "{name} scaled"
+    );
+    // A solid-color 240x160 PNG compresses tightly; an unscaled corner rect with blank margins
+    // produces a much larger IDAT payload (tested explicitly on wh.svg too).
+    assert!(
+      scaled_png.len() < 200,
+      "{name} scaled PNG ({} B) appears to contain unscaled blank space",
+      scaled_png.len()
+    );
+  }
 }

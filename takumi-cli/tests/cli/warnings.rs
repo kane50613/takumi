@@ -9,6 +9,13 @@ const PAGE: &str = r#"<style>
 </style>
 <p style="widht: 1px">One</p><p style="widht: 1px">Two</p>"#;
 
+fn warning_lines(stderr: &str) -> Vec<&str> {
+  stderr
+    .lines()
+    .filter(|line| line.starts_with("warning: "))
+    .collect()
+}
+
 fn render(name: &str, html: &str, flags: &[&str]) -> (Output, TempDir) {
   image(&format!("warnings-{name}"), html, flags)
 }
@@ -21,7 +28,7 @@ fn an_unsupported_property_warns_once_with_its_place() {
   assert!(output.status.success(), "{messages}");
   assert!(dir.join("out.png").exists());
   assert_eq!(
-    messages.lines().collect::<Vec<_>>(),
+    warning_lines(&messages),
     [
       "warning: ignored the property `widht` at line 1, column 7 of its style sheet or `style` attribute, since takumi does not support it. Check its spelling.",
       "warning: ignored the property `colr` at line 2, column 12 of its style sheet or `style` attribute, since takumi does not support it. Check its spelling.",
@@ -50,7 +57,7 @@ fn a_dropped_value_warns_only_without_a_fallback() {
 
   assert!(output.status.success(), "{messages}");
   assert_eq!(
-    messages.lines().collect::<Vec<_>>(),
+    warning_lines(&messages),
     [
       warning("color: reed", 1, 1),
       warning("display: flexx", 2, 7),
@@ -66,7 +73,7 @@ fn an_empty_src_warns_that_the_image_is_left_out() {
 
   assert!(output.status.success(), "{messages}");
   assert_eq!(
-    messages.lines().collect::<Vec<_>>(),
+    warning_lines(&messages),
     ["warning: left out the image of an <img>, since its `src` is empty."]
   );
 }
@@ -140,7 +147,7 @@ fn a_property_that_can_change_a_static_render_warns() {
     );
     let messages = String::from_utf8(output.stderr).unwrap();
 
-    assert_eq!(messages.lines().count(), 1, "{property}: {messages}");
+    assert_eq!(warning_lines(&messages).len(), 1, "{property}: {messages}");
   }
 }
 
@@ -181,7 +188,7 @@ fn a_page_size_raises_no_warning() {
   let messages = String::from_utf8(output.stderr).unwrap();
 
   assert!(output.status.success(), "{messages}");
-  assert_eq!(messages, "");
+  assert!(warning_lines(&messages).is_empty(), "{messages}");
 }
 
 #[test]
@@ -199,7 +206,7 @@ fn a_missing_first_font_family_warns_once() {
 
   assert!(output.status.success(), "{messages}");
   assert_eq!(
-    messages.lines().collect::<Vec<_>>(),
+    warning_lines(&messages),
     [
       "warning: no face is loaded for font-family \"Playfair Display\", so text falls back to the next family that has one. Load the font, or check the name in font-family."
     ]
@@ -229,7 +236,7 @@ fn an_image_it_cannot_read_warns_once() {
   let messages = String::from_utf8(output.stderr).unwrap();
 
   assert!(output.status.success(), "{messages}");
-  assert_eq!(messages.lines().count(), 2, "{messages}");
+  assert_eq!(warning_lines(&messages).len(), 2, "{messages}");
   assert!(!messages.contains("left out the image"), "{messages}");
 }
 

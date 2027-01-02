@@ -19,7 +19,7 @@ use takumi_core::{Cache, resources::font::FontLoad};
 use url::Url;
 
 use crate::{
-  input::read_html_file,
+  input::{ExtraCss, read_html_file},
   product::{Images, Media},
   sandbox::{ResourceError, Sandbox},
   stylesheet::StyleSheetLoader,
@@ -39,6 +39,8 @@ pub(crate) struct Document {
   pub(crate) lang: Option<Lang>,
   /// The `name` and `content` of its `<meta>` elements.
   pub(crate) meta: Vec<(String, String)>,
+  /// Whether the parsed HTML contained any `<script>` element.
+  pub(crate) has_scripts: bool,
 }
 
 impl Document {
@@ -58,6 +60,11 @@ impl Document {
       .build()
   }
 
+  /// Whether the document has `<script>` elements but neither text nor pictures in its body.
+  pub(crate) fn is_script_only(&self) -> bool {
+    self.has_scripts && !node_has_text_or_image(&self.node)
+  }
+
   /// The non-empty `content` of each `<meta>` named `name`, in document order.
   pub(crate) fn meta(&self, name: &'static str) -> impl Iterator<Item = &str> {
     self
@@ -68,12 +75,13 @@ impl Document {
       .filter(|content| !content.is_empty())
   }
 
-  /// Page and bands share one cascade, in command-line, page, header, footer order.
+  /// Page and bands share one cascade, in defaults, page, header, footer, `--css` order.
   pub(crate) fn load(
     html: &str,
     location: Url,
     default_css: Option<String>,
     bands: Bands<PathBuf>,
+    extra_css: &[ExtraCss],
     loader: &mut StyleSheetLoader<'_>,
   ) -> Result<(Self, Bands<Self>), Box<dyn Error>> {
     let mut css: Vec<_> = default_css.into_iter().collect();
@@ -133,6 +141,9 @@ impl Document {
       header.map(&mut band).transpose()?,
       footer.map(band).transpose()?,
     ];
+    for sheet in extra_css {
+      css.push(loader.rewrite(&sheet.rules, sheet.file.as_ref().unwrap_or(&page.1))?);
+    }
     let stylesheet = Arc::new(StyleSheet::parse_owned_list_loosy(css));
     let lang = page.0.lang.as_deref().and_then(|tag| Lang::parse(tag).ok());
     let document = |(parsed, base): (ParsedHtml, Url)| Self {
@@ -140,6 +151,7 @@ impl Document {
       base,
       title: parsed.title,
       meta: parsed.meta,
+      has_scripts: parsed.has_scripts,
       lang,
       stylesheet: Arc::clone(&stylesheet),
     };
@@ -280,6 +292,15 @@ impl Document {
       },
       Err(_) => format!("{kind}\tinvalid\t{written}"),
     }
+  }
+}
+
+fn node_has_text_or_image(node: &Node) -> bool {
+  match &node.kind {
+    NodeKind::Text(text) => !text.text.trim().is_empty(),
+    NodeKind::Image(_) => true,
+    NodeKind::Container { children } => children.iter().any(node_has_text_or_image),
+    _ => false,
   }
 }
 

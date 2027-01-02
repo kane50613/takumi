@@ -64,8 +64,9 @@ PDF
   --pages <list>        Only these pages, such as 1-3,8
   --standard <name>     PDF/A or PDF/UA for archives, such as 3b or ua1
 Fonts and files
-  --font <file>         Adds a font. Installed fonts are NOT read, the built-in
-                        one covers Latin only. @font-face works too
+  --font <file or dir>  Adds a font or folder. Installed fonts are NOT read, the
+                        built-in covers Latin only. @font-face works too
+  --css <file or rules> Extra CSS after the page (rules when it contains `{`)
   --allow-read <dir>    Lets the page read files outside its own folder
   --allow-net           Lets a local file fetch public http/https resources
   --deny-warnings       Fails when a font, a picture or a style is missing
@@ -82,10 +83,21 @@ More flags: --root --list-resources --log --quiet, and for PDF --title --author
 Docs: https://takumi.kane.tw/docs/cli/reference";
 
 const MISTAKES: &[(&str, &str)] = &[
-  ("--landscape", "--page \"A4 landscape\""),
-  ("--scale", "--dpr"),
-  ("--page-size", "--page"),
-  ("--size", "--page"),
+  ("--landscape", "Use `--page \"A4 landscape\"` instead."),
+  ("--page-size", "Use `--page <size>` instead."),
+  ("--size", "Use `--page <size>` instead."),
+  ("--scale", "Use `--dpr <n>` instead."),
+  (
+    "--fonts",
+    "Use `--font <file or dir>` (repeatable) instead.",
+  ),
+  ("--font-dir", "Use `--font <file or dir>` instead."),
+  ("--strict", "Use `--deny-warnings` instead."),
+  (
+    "--transparent",
+    "Backgrounds stay transparent in PNG/WebP when unset in CSS.",
+  ),
+  ("-w", "Use `--width <px>` instead."),
 ];
 
 #[derive(Clone, Copy)]
@@ -355,7 +367,7 @@ fn render_flag(matches: &ArgMatches) -> Option<String> {
 
 fn check_removed_subcommand(raw: &[OsString]) -> Option<String> {
   let removed = raw.get(1)?.to_str()?;
-  if !matches!(removed, "image" | "pdf") {
+  if !matches!(removed, "image" | "pdf" | "render") {
     return None;
   }
   let mut arguments = raw[2..]
@@ -370,10 +382,18 @@ fn check_removed_subcommand(raw: &[OsString]) -> Option<String> {
   if removed == "pdf" && !raw[2..].iter().any(names_pdf) {
     arguments.push("--format pdf".to_owned());
   }
-
+  let suggested = if arguments.is_empty() {
+    "takumi <input> -o <output>".to_owned()
+  } else {
+    format!("takumi {}", arguments.join(" "))
+  };
+  if removed == "render" {
+    return Some(format!(
+      "there is no `takumi render` subcommand. Run `{suggested}`."
+    ));
+  }
   Some(format!(
-    "`takumi {removed}` was removed. Run `takumi {}`.",
-    arguments.join(" ")
+    "`takumi {removed}` was removed. Run `{suggested}`."
   ))
 }
 
@@ -384,10 +404,8 @@ fn explain_mistake(error: clap::Error) -> ParseOutcome {
     let flag = raw_flag
       .split_once('=')
       .map_or(raw_flag.as_str(), |(k, _)| k);
-    if let Some((_, right)) = MISTAKES.iter().find(|(wrong, _)| *wrong == flag) {
-      return ParseOutcome::Usage(UsageError(format!(
-        "unknown flag `{flag}`. Use `{right}` instead."
-      )));
+    if let Some((_, hint)) = MISTAKES.iter().find(|(wrong, _)| *wrong == flag) {
+      return ParseOutcome::Usage(UsageError(format!("unknown flag `{flag}`. {hint}")));
     }
   }
   ParseOutcome::Clap(error)
