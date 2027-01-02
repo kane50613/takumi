@@ -224,7 +224,7 @@ define_unsupported_properties! {
     "math-shift",
     "math-style",
     "object-view-box",
-    "overflow-clip-margin" = ["0", "0px", "content-box"],
+    "overflow-clip-margin" = ["0", "0px"],
     "overlay",
     "perspective" => (
       "transform (2D + 2D-equivalent 3D)",
