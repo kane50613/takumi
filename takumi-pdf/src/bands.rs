@@ -215,6 +215,10 @@ impl Repeatable {
     self.prepared.scene.size.height
   }
 
+  pub(crate) fn boxes(&self) -> &Boxes {
+    &self.prepared.scene.boxes
+  }
+
   /// The source orders a repeated box's counters live at, which the content
   /// pass leaves to the box itself.
   pub(crate) fn source_orders(&self) -> Option<Range<usize>> {

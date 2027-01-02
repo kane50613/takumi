@@ -164,14 +164,7 @@ impl PageFrames {
         PageFrame::resolve(page, bands.heights())
       })?
       .try_map_pages(|kind, name, frame| {
-        let mut frame = frame.clone();
-        let descriptors =
-          page_boxes
-            .stylesheet
-            .page_descriptors(page_boxes.media, kind, name, &page_boxes.context);
-        frame.base_box.marks = descriptors.marks.unwrap_or_default();
-        frame.base_box.bleed = descriptors.bleed(&page_boxes.context.sizing(page_boxes.media));
-        frame.with_page_style(&page_boxes.root, &page_boxes.styles(kind, name))
+        apply_page_box_style(frame.clone(), page_boxes, kind, name)
       })
   }
 
@@ -195,6 +188,21 @@ impl PageFrames {
   fn has_margins_of(&self, other: &Self) -> bool {
     self.map(|frame| frame.margin) == other.map(|frame| frame.margin)
   }
+}
+
+fn apply_page_box_style(
+  mut frame: PageFrame,
+  page_boxes: &PageBoxSource,
+  kind: PageKind,
+  name: &PageName,
+) -> Result<PageFrame, PdfError> {
+  let descriptors =
+    page_boxes
+      .stylesheet
+      .page_descriptors(page_boxes.media, kind, name, &page_boxes.context);
+  frame.base_box.marks = descriptors.marks.unwrap_or_default();
+  frame.base_box.bleed = descriptors.bleed(&page_boxes.context.sizing(page_boxes.media));
+  frame.with_page_style(&page_boxes.root, &page_boxes.styles(kind, name))
 }
 
 /// Full page width, unbounded height: what a band lays out against, with
@@ -323,6 +331,22 @@ enum Content {
   Stream(Prepared),
   /// The passes that settled the frame and the counters.
   Counted(Counted),
+}
+
+impl Content {
+  fn push_trees<'a>(&'a self, trees: &mut Vec<&'a Boxes>) {
+    let (boxes, repeated) = match self {
+      Self::Stream(prepared) => (&prepared.boxes, &prepared.repeated),
+      Self::Counted(Counted::Pages { content, .. }) => (&content.boxes, &content.repeated),
+      Self::Counted(Counted::Laid(paginated)) => (&paginated.content.boxes, &paginated.repeated),
+    };
+    trees.push(boxes);
+    for group in repeated.values() {
+      for item in group.iter() {
+        trees.push(item.boxes());
+      }
+    }
+  }
 }
 
 /// Receives each layer of an open page in paint order.
@@ -483,7 +507,7 @@ impl PageSink for PdfPageSink<'_, '_> {
 
 pub(crate) struct PageDrawing<'d, 'g, S> {
   pub(crate) sink: S,
-  pub(crate) inputs: &'d TreeInputs<'g>,
+  pub(crate) inputs: &'d mut TreeInputs<'g>,
   pub(crate) background: Option<Color>,
 }
 
@@ -498,16 +522,21 @@ impl<S: PageSink> PageDrawing<'_, '_, S> {
     settle: Settle<'_>,
   ) -> Result<PagePlan, S::Error> {
     let selection = PageSelection::new(bands.page_ranges)?;
-    let initial = self.inputs.context(page.viewport());
-    let root = PageContext::from_root(&initial, &node);
-    let pages = page.with_page_rules(&self.inputs.document.stylesheet, &root);
-    let page_boxes = PageBoxSource {
-      root: root.root_context(&initial),
-      stylesheet: Arc::clone(&self.inputs.document.stylesheet),
-      media: page.viewport(),
-      context: root,
-    };
-    let (solved, content) = Self::solve(self.inputs, &pages, &bands, node, settle, page_boxes)?;
+    let (solved, content) = self.inputs.with_settled(
+      node,
+      |inputs, node| Self::solve(inputs, page, &bands, node, settle),
+      |(solved, content), trees| {
+        content.push_trees(trees);
+        for band_pair in solved.bands.values() {
+          if let Some(header) = &band_pair.header {
+            trees.push(header.boxes());
+          }
+          if let Some(footer) = &band_pair.footer {
+            trees.push(footer.boxes());
+          }
+        }
+      },
+    )?;
 
     match content {
       Content::Stream(content) => self.stream(solved, content, None, selection, structural, settle),
@@ -530,22 +559,30 @@ impl<S: PageSink> PageDrawing<'_, '_, S> {
   /// Lays the bands out, resolves the page frames around them, and, when the page count or
   /// the boxes' pages are needed first, lays the content out on pages.
   fn solve(
-    inputs: &TreeInputs<'_>,
-    pages: &PerPage<PageOptions>,
+    inputs: &mut TreeInputs<'_>,
+    page: PageOptions,
     templates: &PageBands<'_>,
     node: Node,
     settle: Settle<'_>,
-    page_boxes: PageBoxSource,
   ) -> Result<(Solved, Content), PdfError> {
+    let initial = inputs.context(page.viewport());
+    let root = PageContext::from_root(&initial, &node);
+    let pages = page.with_page_rules(&inputs.document.stylesheet, &root);
+    let page_boxes = PageBoxSource {
+      root: root.root_context(&initial),
+      stylesheet: Arc::clone(&inputs.document.stylesheet),
+      media: page.viewport(),
+      context: root,
+    };
     // Bands lay out at full page width and draw inside the margin areas,
     // like Chromium's print header and footer templates.
-    let measure_bands = |count: usize| {
+    let measure_bands = |inputs: &TreeInputs<'_>, count: usize| {
       pages.try_map_shared(band_viewport, |page| {
         Bands::measure(inputs, templates, band_viewport(page), count)
       })
     };
-    let mut bands = measure_bands(1)?;
-    let mut frames = PageFrames::resolve(pages, &bands, &page_boxes)?;
+    let mut bands = measure_bands(inputs, 1)?;
+    let mut frames = PageFrames::resolve(&pages, &bands, &page_boxes)?;
     // A counter band and the page count depend on each other, so the band is measured again until
     // its height settles.
     let dynamic = bands.values().any(|bands| bands.dynamic());
@@ -573,7 +610,7 @@ impl<S: PageSink> PageDrawing<'_, '_, S> {
       const BAND_PASSES: usize = 3;
 
       for _ in 0..BAND_PASSES {
-        let next_bands = measure_bands(counted.pages())?;
+        let next_bands = measure_bands(inputs, counted.pages())?;
         let stable = next_bands.map(|bands| bands.heights()) == bands.map(|bands| bands.heights());
 
         bands = next_bands;
@@ -581,7 +618,7 @@ impl<S: PageSink> PageDrawing<'_, '_, S> {
           break;
         }
 
-        let next_frames = PageFrames::resolve(pages, &bands, &page_boxes)?;
+        let next_frames = PageFrames::resolve(&pages, &bands, &page_boxes)?;
 
         // The content lays out the same in frames whose margins did not move.
         if next_frames.has_margins_of(&frames) {
@@ -1104,11 +1141,71 @@ impl<S: PageSceneSink> PageSink for ScenePageSink<'_, S> {
   }
 }
 
+#[cfg(feature = "page-scenes")]
+impl crate::tree::PrintPrep {
+  /// Builds the print box tree for `document` on `page`, returning its resource needs and a
+  /// [`PrintPrep`](crate::tree::PrintPrep) that reuses the tree when its column viewport and
+  /// `time_ms` match.
+  pub fn discover(
+    mut document: takumi_core::RenderOptions<'_>,
+    page: PageOptions,
+  ) -> (Self, takumi_core::layout::needs::RenderNeeds) {
+    let time_ms = document.time_ms;
+    let mut node = std::mem::take(&mut document.node);
+    let has_counters =
+      crate::counters::has_page_counters(&node) || crate::counters::has_target_counters(&node);
+    let (viewport, frame_ok) = match Self::first_page_column(&document, &node, page) {
+      Ok(viewport) => (viewport, true),
+      Err(_) => (crate::measured_viewport(&document, Some(page)), false),
+    };
+    if has_counters {
+      crate::counters::substitute_counter_characters(&mut node);
+    }
+    let boxes = Boxes::from_initial_containing_block(
+      &document.root_style(viewport),
+      crate::tree::fill_root(node, viewport),
+    );
+    let needs = boxes.needs();
+    let prep = Self {
+      prebuilt: (frame_ok && !has_counters).then_some((viewport, time_ms, boxes)),
+      settle: None,
+    };
+    (prep, needs)
+  }
+
+  /// Sets the animation-settling hook evaluated once across all styled trees built for the
+  /// document (content, repeated fixed boxes, and header/footer bands).
+  pub fn with_settle(mut self, settle: fn(&[&Boxes]) -> u64) -> Self {
+    self.settle = Some(settle);
+    self
+  }
+
+  fn first_page_column(
+    document: &takumi_core::RenderOptions<'_>,
+    node: &Node,
+    page: PageOptions,
+  ) -> Result<Viewport, PdfError> {
+    let initial = document.root_style(page.viewport());
+    let root = PageContext::from_root(&initial, node);
+    let pages = page.with_page_rules(&document.stylesheet, &root);
+    let page_boxes = PageBoxSource {
+      root: root.root_context(&initial),
+      stylesheet: Arc::clone(&document.stylesheet),
+      media: page.viewport(),
+      context: root,
+    };
+    let frame = PageFrame::resolve(pages.first(), (None, None))?;
+    let frame = apply_page_box_style(frame, &page_boxes, PageKind::First, &PageName::default())?;
+    Ok(frame.column())
+  }
+}
+
 /// Paginates and composes a document identically to PDF rendering, streaming each page's layers to
 /// `sink` instead of writing a PDF file.
 #[cfg(feature = "page-scenes")]
 pub fn render_page_scenes<S: PageSceneSink>(
   mut options: crate::PdfOptions<'_>,
+  prep: crate::tree::PrintPrep,
   sink: &mut S,
 ) -> Result<(), PageScenesError<S::Error>> {
   let page = options.page.unwrap_or(PageOptions::A4);
@@ -1118,13 +1215,14 @@ pub fn render_page_scenes<S: PageSceneSink>(
     footer: options.pages.footer_band(options.footer.as_ref()),
     page_ranges: options.page_ranges.as_deref(),
   };
-  let inputs = TreeInputs {
+  let mut inputs = TreeInputs {
     document: options.document,
+    prep,
   };
 
   PageDrawing {
     sink: ScenePageSink { sink },
-    inputs: &inputs,
+    inputs: &mut inputs,
     background: options.background_color,
   }
   .render(page, bands, node, false, crate::SETTLED_PAGES)?;

@@ -3,7 +3,7 @@ use std::{collections::HashMap, error::Error, path::PathBuf, sync::Arc};
 
 use takumi::prelude::{Fonts, ImageSource, RenderNeeds, Viewport};
 use takumi_core::{layout::tree::Boxes, paint_tree::paint_tree_needs};
-use takumi_pdf::{PageOptions, needs as pdf_needs};
+use takumi_pdf::{PageOptions, PrintPrep, needs as pdf_needs};
 
 use crate::{
   document::{Bands, BuiltTree, Document, ImageCache},
@@ -53,6 +53,7 @@ pub(crate) struct Loaded {
   pub(crate) fonts: Fonts,
   pub(crate) images: Images,
   pub(crate) screen: Option<BuiltTree<Boxes>>,
+  pub(crate) print: Option<BuiltTree<PrintPrep>>,
 }
 
 /// The rendered bytes of a command and the optional summary detail (dimensions or page count).
@@ -194,19 +195,29 @@ impl Files {
     }
     let mut images = ImageCache::default();
 
-    let screen = match &media {
-      Media::Screen(viewport) => Some(document.load_screen_resources(
-        *viewport,
-        &mut fonts,
-        &mut images,
-        sandbox,
-        &mut warnings,
-      )?),
+    let (screen, print) = match &media {
+      Media::Screen(viewport) => (
+        Some(document.load_screen_resources(
+          *viewport,
+          &mut fonts,
+          &mut images,
+          sandbox,
+          &mut warnings,
+        )?),
+        None,
+      ),
       Media::Print { .. } => {
-        for each in std::iter::once(&document).chain(bands.iter().flatten()) {
-          each.load_resources(&media, &mut fonts, &mut images, sandbox, &mut warnings)?;
+        let mut print =
+          Some(document.load_print_resources(&mut fonts, &mut images, sandbox, &mut warnings)?);
+        for band in bands.iter().flatten() {
+          let images_before = images.len();
+          let loaded_fonts =
+            band.load_resources(&media, &mut fonts, &mut images, sandbox, &mut warnings)?;
+          if loaded_fonts || images.len() != images_before {
+            print = None;
+          }
         }
-        None
+        (None, print)
       }
     };
 
@@ -225,6 +236,7 @@ impl Files {
         fonts,
         images,
         screen,
+        print,
       },
       media,
     )))
