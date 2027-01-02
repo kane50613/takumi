@@ -336,8 +336,16 @@ fn find_svg_open_tag(svg: &str) -> Option<(usize, usize)> {
         .get(i + 4)
         .is_some_and(|b| b.is_ascii_whitespace() || matches!(*b, b'>' | b'/'))
     {
-      let end = svg[i..].find('>')? + i;
-      return Some((i, end));
+      let mut quote = None;
+      for (offset, &byte) in bytes[i..].iter().enumerate() {
+        match (quote, byte) {
+          (None, b'>') => return Some((i, i + offset)),
+          (None, b'"' | b'\'') => quote = Some(byte),
+          (Some(open), _) if open == byte => quote = None,
+          _ => {}
+        }
+      }
+      return None;
     }
     i += 1;
   }
@@ -518,5 +526,22 @@ impl OutputArgs {
 
     stdout.write_all(bytes)?;
     Ok(())
+  }
+}
+
+#[cfg(test)]
+mod tests {
+  use super::prepare_svg_document;
+
+  #[test]
+  fn a_quoted_bracket_does_not_end_the_svg_tag() {
+    let svg = r#"<svg width="120" height="80" aria-label="a > b" fill="red"></svg>"#;
+    let (html, width) = prepare_svg_document(svg.to_owned());
+
+    assert_eq!(width, Some(120));
+    assert!(
+      html.contains(r#"aria-label="a > b" fill="red" viewBox="0 0 120 80"></svg>"#),
+      "{html}"
+    );
   }
 }
