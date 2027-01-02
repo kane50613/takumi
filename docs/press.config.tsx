@@ -114,6 +114,19 @@ export default app.config({
   preset: recommendedPreset({
     search: false,
     rss: false,
+    llms: {
+      filter(page) {
+        if (
+          page.type === "docs" &&
+          page.slugs[0] === "migration" &&
+          (page.slugs[1] === "v1" || page.slugs[1] === "v2")
+        ) {
+          return false;
+        }
+
+        return true;
+      },
+    },
     ogImage: {
       getImage(page) {
         if (page.type === "blog") {
