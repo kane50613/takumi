@@ -5,7 +5,7 @@
 
 **Native Node.js bindings for Takumi's image renderer.**
 
-[Documentation](https://takumi.kane.tw/docs/) · [Playground](https://takumi.kane.tw/playground)
+[Documentation](https://takumi.kane.tw/docs/) · [Supported CSS](./CSS.md) · [Playground](https://takumi.kane.tw/playground)
 
 </div>
 

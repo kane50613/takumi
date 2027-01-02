@@ -24,7 +24,8 @@
     "pkg/takumi_wasm_bg.wasm.d.ts",
     "pkg/takumi_wasm_bg.wasm",
     "dist",
-    "bundlers"
+    "bundlers",
+    "CSS.md"
   ],
   "type": "module",
   "main": "./dist/export.cjs",
@@ -153,7 +154,8 @@
     "build:debug": "wasm-pack build --no-pack --dev --out-dir pkg --target web -- --locked && bun build:js",
     "prepublishOnly": "bun ../scripts/license.mts",
     "publish-lint": "attw --pack . && publint --strict .",
-    "typecheck": "bun check"
+    "typecheck": "bun check",
+    "prepack": "bun ../scripts/generate-css-docs.mts --copy ."
   },
   "dependencies": {
     "@takumi-rs/helpers": "workspace:*"

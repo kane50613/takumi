@@ -1,43 +1,9 @@
 ---
-title: CSS features
-description: Media queries, math functions, typed custom properties, and rule objects.
+title: Stylesheet reference
+description: Registered custom properties (`@property`) and CSS rule objects.
 ---
 
-Use these in the [`css` option](/docs/styles#css) or a `<style>` tag.
-
-## Media queries
-
-| Feature                                      | Matches                                                                                  |
-| :------------------------------------------- | :--------------------------------------------------------------------------------------- |
-| `width`, `height`                            | Viewport size                                                                            |
-| `aspect-ratio`                               | Viewport ratio, as `16/9` or a number                                                    |
-| `orientation`                                | `portrait` or `landscape`                                                                |
-| `resolution`                                 | Device pixel ratio, in `dppx`, `x`, `dpi`, `dpcm`, or `calc()`                           |
-| `screen`, `print`, `all`                     | Images are `screen`, PDFs are `print`                                                    |
-| `prefers-color-scheme`                       | `dark` with `colorScheme: "dark"` or `--color-scheme dark` in the CLI, otherwise `light` |
-| `prefers-reduced-motion`, `prefers-contrast` | Always `no-preference`                                                                   |
-| `forced-colors`, `inverted-colors`           | Always `none`                                                                            |
-
-`width`, `height`, `aspect-ratio`, and `resolution` take `min-`, `max-`, and range syntax such as `(400px < width <= 700px)`. Combine queries with `and`, `or`, `not`, and parentheses. Any other feature matches nothing.
-
-## Math functions
-
-Lengths, numbers, angles, times, and resolutions take these, nested in any order.
-
-| Function                            | Takes                                    |
-| :---------------------------------- | :--------------------------------------- |
-| `calc()`                            | `+`, `-`, `*`, `/`, and parentheses      |
-| `min()`, `max()`, `clamp()`         | Values of one type                       |
-| `round()`, `mod()`, `rem()`         | A value and a step, `round()` a strategy |
-| `abs()`, `sign()`, `hypot()`        | Values of one type                       |
-| `sin()`, `cos()`, `tan()`           | A number or an angle                     |
-| `asin()`, `acos()`, `atan()`        | A number                                 |
-| `atan2()`                           | Two values of one type                   |
-| `pow()`, `sqrt()`, `log()`, `exp()` | Numbers                                  |
-
-- The constants `e`, `pi`, `infinity`, `-infinity`, and `NaN` work inside them.
-- Dividing two values of one type gives a number, so `calc(1px * atan2(1, 1) / 1deg)` is `45px`.
-- Number and angle values take only absolute lengths. `rotate(atan2(1em, 1em))` is rejected.
+For supported `@media` queries, other at-rules, selectors, units, and math functions, see the generated [CSS properties reference](/docs/reference/css-properties) ([At-rules](/docs/reference/css-properties#at-rules), [Functions](/docs/reference/css-properties#functions)).
 
 ## Registered custom properties
 
@@ -77,7 +43,7 @@ Lengths, numbers, angles, times, and resolutions take these, nested in any order
 - A rule needs `syntax` and `inherits`, or it is ignored.
 - A `syntax` other than `*` also needs a matching `initial-value` without `var()`, `em`, or `vw`.
 - A value that does not match falls back to the inherited value if `inherits` is `true`, else to `initial-value`.
-- The numeric types take [math functions](#math-functions), so `calc(1turn / 4)` computes to `90deg`.
+- The numeric types take [math functions](/docs/reference/css-properties#functions), so `calc(1turn / 4)` computes to `90deg`.
 
 ## Rule objects
 

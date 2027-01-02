@@ -4,9 +4,11 @@ searchTitle: Remote images and emoji in generated images
 description: Load remote images, pass your own bytes or pixels, and pick an emoji set.
 ---
 
+Takumi downloads remote `https://` images automatically. It never reads relative paths such as `/logo.png` or `./logo.png` from disk — read local files yourself and pass their bytes in [`images`](#pre-fetched-images), or inline a `data:` URI.
+
 ## Remote images [#external-images]
 
-Use a URL anywhere a browser would take one. Takumi downloads it before it draws.
+Use an `https://` URL anywhere a browser would take one. Takumi downloads it before drawing.
 
 ```tsx
 <div style={{ backgroundImage: "url(https://example.com/paper.png)" }}>
@@ -14,29 +16,29 @@ Use a URL anywhere a browser would take one. Takumi downloads it before it draws
 </div>
 ```
 
-A relative URL or local file path such as `/logo.png` or `./logo.png` is never read from disk automatically and is left blank with a warning. Pass a full `https://` URL, an inline `data:` URI (`data:image/png;base64,...`), or read the local file yourself and pass its bytes in [`images`](#pre-fetched-images).
-
 <Callout type="warn">
-  If users can put URLs in the markup, set [`allowUrl`](#urls-from-user-input). The downloads come
-  from your server.
+  If users can put URLs in the markup, set [`allowUrl`](#urls-from-user-input). Downloads come from
+  your server.
 </Callout>
 
-## Responsive images [#responsive-images]
+## Pre-fetched images
 
-`<img srcset sizes>` and `<picture>` choose a file as Chrome does, from the viewport and the device pixel ratio. Only the chosen one is downloaded.
+For local files or images you already have in memory, name the bytes in `images` and use that name in `src` or `url()`.
 
-```tsx
-<img
-  srcSet="https://example.com/photo-800.jpg 800w, https://example.com/photo-1600.jpg 1600w"
-  sizes="600px"
-/>
+```tsx twoslash
+import { readFile } from "node:fs/promises";
+import { render } from "takumi-js";
+
+const image = await render(<img src="logo" />, {
+  images: [{ src: "logo", data: () => readFile("logo.png") }], // [!code highlight]
+});
 ```
 
-A render with no `width` has nothing for `100vw` or `vw` sizes to measure against, so it takes the widest candidate.
+`data` takes bytes or a function that returns them. Naming an entry after a full URL replaces that download.
 
 ## Element sizing vs output sizing
 
-`width` and `height` on `<img>` or CSS styles size that element inside the layout. `width` and `height` in `render()` options set the final output canvas size. Use `object-fit: cover` to crop an `<img>` into its box and `background-image` with `background-size: cover` for background layers:
+`width` and `height` on `<img>` or in CSS size that element inside the layout. `width` and `height` in `render()` options set the final output canvas size. Use `object-fit: cover` to crop an `<img>` into its box, and `background-size: cover` for background layers:
 
 ```tsx twoslash
 import { readFile } from "node:fs/promises";
@@ -68,9 +70,22 @@ const png = await render(
 );
 ```
 
+## Responsive images [#responsive-images]
+
+`<img srcset sizes>` and `<picture>` pick a candidate from the viewport width and device pixel ratio, and download only the chosen file.
+
+```tsx
+<img
+  srcSet="https://example.com/photo-800.jpg 800w, https://example.com/photo-1600.jpg 1600w"
+  sizes="600px"
+/>
+```
+
+If `render()` has no `width`, `vw` sizes have nothing to measure against, so Takumi picks the widest candidate.
+
 ## Inline SVG [#inline-svg]
 
-Write `<svg>` in JSX or HTML. `fromJsx` serializes inline `<svg>` JSX children into SVG XML, and Takumi's built-in SVG engine parses and paints them through the CSS cascade (so `currentColor`, stylesheets, and `color-mix()` work). `<text>`, `<tspan>`, and `<textPath>` shape with the same loaded `fonts` and built-in Geist fallback as HTML text.
+Write `<svg>` directly in JSX or HTML. Stylesheets, `currentColor`, `color-mix()`, and your loaded `fonts` work inside it, including `<text>`, `<tspan>`, and `<textPath>`.
 
 ```tsx
 <div style={{ color: "color-mix(in oklch, tomato 75%, white)" }}>
@@ -82,25 +97,11 @@ Write `<svg>` in JSX or HTML. `fromJsx` serializes inline `<svg>` JSX children i
 </div>
 ```
 
-Unsupported SVG features are skipped: `<foreignObject>`, `<script>`, and SMIL animation elements (`<animate>`, `<animateTransform>`, `<set>`). In PDF output, SVG `<filter>` effects are not drawn. An SVG file in an `<img>` does not inherit the page's text color, so `currentColor` there defaults to black unless the SVG sets `color`.
-
-## Pre-fetched images
-
-Name your own bytes in `images`, then use the name as a `src` or in `url()`.
-
-```tsx twoslash
-import { render } from "takumi-js";
-
-const image = await render(<img src="logo" />, {
-  images: [{ src: "logo", data: () => Bun.file("logo.png").bytes() }], // [!code highlight]
-});
-```
-
-`data` is the bytes, or a function that returns them. An entry named after a full URL replaces that download.
+`<foreignObject>`, `<script>`, and SMIL animation elements (`<animate>`, `<animateTransform>`, `<set>`) are skipped. In PDF output, SVG `<filter>` effects are not drawn. An SVG loaded through `<img src="...">` does not inherit the page's text color, so `currentColor` defaults to black unless the SVG sets `color`.
 
 ## Avatar and name cards
 
-Pass the display name as JSX text and the avatar URL as an image. This function returns the PNG bytes to attach to a bot reply. Long names shrink to fit. If the avatar is missing or fails to download, the gray circle stays visible.
+This example returns PNG bytes for a profile card. Long names shrink to fit with `text-fit: shrink`, and a missing avatar leaves the gray circle intact instead of failing the render.
 
 ```tsx twoslash title="profile-card.tsx"
 import { render } from "takumi-js";
@@ -129,15 +130,15 @@ export async function profileCard(name: string, avatar?: string) {
 }
 ```
 
-This example loads Traditional Chinese glyphs. [Choose fonts](/docs/fonts) for the scripts your bot sees. See [Troubleshooting](/docs/troubleshooting#an-image-is-blank) if a card renders without its avatar.
+This example loads Traditional Chinese glyphs. [Choose fonts](/docs/fonts) for the scripts your users type. See [Troubleshooting](/docs/troubleshooting#an-image-is-blank) if a card renders without its avatar.
 
 ## Resizing and re-encoding existing images
 
-`Renderer` has no methods to load or resize an existing raster image directly without HTML/CSS layout. Pass the bytes of an image file through `images` or as a `data:` URI, or decoded RGBA pixels as a [`<Bitmap>`](#raw-pixels), lay out an `<img>` at your target dimensions, and let `render()` encode the canvas with `format` (`"webp"`, `"jpeg"`, `"png"`, or `"ico"`). `quality` applies to JPEG and WebP. Use `format: "raw"` to get the RGBA pixels instead.
+To resize or re-encode an existing image, pass its bytes in `images` (or decoded RGBA pixels in [`<Bitmap>`](#raw-pixels)), render an `<img>` at your target `width` and `height`, and pick an output `format` (`"webp"`, `"jpeg"`, `"png"`, `"ico"`, or `"raw"` for RGBA bytes). `quality` applies to JPEG and WebP.
 
 ## Raw pixels
 
-`Bitmap` draws RGBA pixels without encoding them first. It takes `width * height * 4` bytes, row by row.
+`Bitmap` draws raw RGBA pixels without encoding them first. Pass `width * height * 4` bytes, row by row.
 
 ```tsx twoslash
 import { render } from "takumi-js";
@@ -147,11 +148,11 @@ const pixels = new Uint8Array(64 * 64 * 4).fill(255);
 const image = await render(<Bitmap width={64} height={64} data={pixels} />);
 ```
 
-Set `premultiplied` if the colors are already multiplied by alpha.
+Set `premultiplied` if the pixels are already premultiplied by alpha.
 
 ## Emoji
 
-Emoji work without setup. They are Twemoji images from a CDN, unless one of your fonts draws them.
+Emoji work without setup. Takumi downloads Twemoji images automatically unless one of your fonts draws them.
 
 ### Emoji sets
 
@@ -170,7 +171,7 @@ const image = await render(<div tw="text-6xl">Hello 👋</div>, {
 | `fluent`     | [Fluent Emoji](https://github.com/shuding/fluentui-emoji-unicode), in color |
 | `fluentFlat` | [Fluent Emoji](https://github.com/shuding/fluentui-emoji-unicode), flat     |
 | `openmoji`   | [OpenMoji](https://www.npmjs.com/package/@svgmoji/openmoji) 2.0.0           |
-| `blobmoji`   | [Blobmoji](https://www.npmjs.com/package/@svgmoji/blob) 2.0.0               |
+| `blobmoji`   | [Blobmoji](https://github.com/svgmoji/blob) 2.0.0                           |
 | `false`      | None. Only your fonts draw emoji.                                           |
 
 ### COLR / bitmap fonts
@@ -183,7 +184,7 @@ To draw emoji offline, register a color font in [`fonts`](/docs/fonts) and set `
 
 ### Images of your own
 
-`graphemeImages` draws a picture in place of a character. It works for any character, not only emoji.
+`graphemeImages` draws a picture in place of any character, not only emoji.
 
 ```tsx twoslash
 import { render } from "takumi-js";
@@ -193,11 +194,11 @@ const image = await render(<div tw="text-3xl">Ship it ✓</div>, {
 });
 ```
 
-The picture is one em tall and keeps its proportions.
+The picture is scaled to one `em` tall while keeping its aspect ratio.
 
 ### Emoji or text
 
-Some characters, such as `▶` and `‼`, are text by default. Add `U+FE0F` after one to draw it as emoji. Add `U+FE0E` after an emoji to draw it as text.
+Some characters, such as `▶` and `‼`, default to text. Add `U+FE0F` after one to draw it as emoji, or `U+FE0E` after an emoji to draw it as text.
 
 ## Fetch limits
 
@@ -218,19 +219,17 @@ const image = await render(<img src="https://takumi.kane.tw/images/docs/hello.pn
 | `signal`       | none               | Cancels the downloads.                                          |
 | `fetch`        | `globalThis.fetch` | Replaces `fetch`. Yours can resolve relative URLs.              |
 
-The images and `@font-face` files of one render can hold 256 MiB together, or `maxBytes` when that is more, and 16 download at a time.
-
-They also cover the fonts a render downloads by URL. `googleFonts` takes the same options.
+One render caps combined image and `@font-face` downloads at 256 MiB (or `maxBytes` if larger) and runs up to 16 downloads at once. These options also apply to fonts downloaded by URL and to `googleFonts()`.
 
 ### Retries
 
-Takumi tries a GET up to three times when the connection fails or the server answers `408`, `429`, `500`, `502`, `503`, or `504`. It gives up if `Retry-After` asks for more than one second.
+Takumi retries a GET up to three times on network failure or HTTP `408`, `429`, `500`, `502`, `503`, or `504`. It skips retrying if `Retry-After` asks for more than one second.
 
 ### Failed fetches
 
-One failed image rejects the render with an error that names its URL. With `throwOnError: false`, the image is left out and a [warning](/docs/font-loading#what-a-render-could-not-draw) names its URL.
+A failed image rejects the render with an error naming its URL. With `throwOnError: false`, the image is omitted and a [warning](/docs/font-loading#what-a-render-could-not-draw) names its URL.
 
-Two cases never reject. An emoji or `graphemeImages` picture that fails to download is drawn by your fonts, and a file that is not an image is left out with a warning.
+Two cases never reject. A failed emoji or `graphemeImages` download falls back to your fonts, and a non-image file is omitted with a warning.
 
 ### URLs from user input
 
@@ -240,11 +239,11 @@ const images = {
 };
 ```
 
-`allowUrl` gets the URL as `new URL(url).href` writes it, so `https://images.example.com` ends in `/` and `..` segments are already resolved. It does not see the IP address behind it. To block private addresses, pass a `fetch` that checks them.
+`allowUrl` receives the normalized `new URL(url).href` string, so `..` segments are already resolved. It does not inspect the resolved IP address. To block private IPs, pass a custom `fetch` that checks them.
 
 ## Decode limits
 
-Set `imageLimits` when you create a `Renderer`, `PdfRenderer`, or `Painter`. Limits apply to the source dimensions before scaling, even if you turn off image caching. For example, a card service can skip photos over 4,096 pixels on either side and keep at most 32 animation frames.
+Set `imageLimits` when creating a `Renderer`, `PdfRenderer`, or `Painter` to cap untrusted source dimensions before scaling. Limits apply per source, even when image caching is `"none"`.
 
 ```ts twoslash
 import { Renderer } from "takumi-js/node";
@@ -261,15 +260,18 @@ const renderer = new Renderer({
 const png = await renderer.render("<div>News</div>", { width: 1200, height: 630 });
 ```
 
-The default edge limit is 8,192 pixels. Animated WebP and WebP decoded without caching keep their format limit of 16,384 pixels unless you set `maxDimension`. For a trusted panorama, set `maxDimension: 12000`. A bitmap must still fit the 67,108,864-pixel raster limit. Use `maxPixels` to set a lower limit. An image that exceeds either limit is left out.
+| Option               | Default     | Effect                                                              |
+| :------------------- | :---------- | :------------------------------------------------------------------ |
+| `maxDimension`       | `8192` px   | Max width or height per source (uncached/animated WebP: `16384`).   |
+| `maxPixels`          | `67108864`  | Max width × height for a still image.                               |
+| `maxAnimationFrames` | `1024`      | Max frames kept from an animated GIF/WebP/APNG; stops before limit. |
+| `maxAnimationPixels` | `268435456` | Max total decoded pixels across all frames of one animation.        |
 
-A single-frame GIF is a still image. Only `maxDimension` and `maxPixels` apply to it.
-
-By default an animation keeps up to 1,024 frames and 268,435,456 pixels in total. Each frame costs at least one full canvas. The animation ends before the first frame that would exceed either limit. If the first frame alone exceeds a limit, the image is left out. These limits apply to each source separately. In `takumi-paint`, an image with explicit dimensions can still carry its original `src` in the paint tree. If another program decodes that source, its own limits apply.
+A still image exceeding `maxDimension` or `maxPixels` is omitted (a single-frame GIF counts as a still image). An animation stops before the first frame that would exceed a limit, or is omitted if frame 1 alone exceeds it.
 
 ## Prepare on your own renderer
 
-`render()` on a `Renderer` you create does not download images or `@font-face` files. Call `prepare()` first, then render the result.
+`render()` on a `Renderer` you construct does not download remote images or `@font-face` files. Call `prepare()` first, then pass the prepared result to `render()`.
 
 ```tsx twoslash
 import { Renderer } from "takumi-js/node";
@@ -281,9 +283,9 @@ const prepared = await renderer.prepare(html, { width: 1200, height: 630 });
 const image = await renderer.render(prepared, { format: "webp" });
 ```
 
-`prepare()` takes the size, `css`, `fonts`, and `images`. `render()` then takes only output options such as `format`. Use `prepareAnimation()` for an animation. `PdfRenderer` and `Painter` have `prepare()` too. See every [`Renderer` method](/docs/reference/renderer).
+`prepare()` takes the size, `css`, `fonts`, and `images`. `render()` then takes only output options such as `format`. Use `prepareAnimation()` for animations. `PdfRenderer` and `Painter` have `prepare()` too. See every [`Renderer` method](/docs/reference/renderer).
 
-This renderer draws emoji from your fonts. To download them as well, pass `loadFallbacks`:
+A custom renderer draws emoji from your fonts only. Pass `loadFallbacks` to download emoji sets as well:
 
 ```ts twoslash
 import { defaultFallbacks, Renderer } from "takumi-js/node";

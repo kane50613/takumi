@@ -202,7 +202,7 @@ pub(crate) enum FormState {
 }
 
 impl FormState {
-  const NAMES: [(&'static str, Self); 9] = [
+  pub(in crate::style) const NAMES: [(&'static str, Self); 9] = [
     ("disabled", Self::Disabled),
     ("enabled", Self::Enabled),
     ("checked", Self::Checked),

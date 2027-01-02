@@ -23,10 +23,10 @@ declare module "react" {
 
 export type NodeAttributes = Record<string, string>;
 
-/** A declaration block, with custom properties allowed. */
+/** A CSS declaration block, with custom properties allowed. See `CSS.md` in this package or run `takumi css` for every supported CSS property. */
 export type Declarations = CSSProperties;
 
-/** A style rule written as an object. */
+/** A CSS style rule written as an object. See `CSS.md` or `takumi css` for supported selectors and CSS properties. */
 export type StyleRule = {
   selector: string;
   style?: Declarations;
@@ -57,7 +57,7 @@ export type LayerRule = {
   rules?: CssInput[];
 };
 
-/** One entry of the `css` render option: stylesheet text, or a rule object. */
+/** One entry of the `css` render option: stylesheet text, or a rule object. See `CSS.md` or `takumi css` for supported CSS rules, selectors, units, and properties. */
 export type CssInput = string | StyleRule | AnimationRule | MediaRule | SupportsRule | LayerRule;
 
 /** A JSX element from any React-shaped runtime, Preact included. */
@@ -72,6 +72,7 @@ export type ReactElementLike = {
   $$typeof?: symbol | string;
 };
 
+/** Shared element fields. For supported CSS properties in `style` and `preset`, see `CSS.md` or run `takumi css`. */
 export type NodeMetadata = {
   tagName?: string;
   className?: string;

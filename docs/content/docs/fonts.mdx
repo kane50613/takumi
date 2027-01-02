@@ -4,7 +4,7 @@ searchTitle: Load Google Fonts, WOFF2, and CJK fonts for images
 description: Load Google Fonts or your own files.
 ---
 
-Takumi does not use the fonts on your machine. It comes with Geist, which covers Western European text only. List any others in `fonts`.
+Takumi does not read fonts installed on your machine. It bundles Geist for Western European text only. Pass any other typeface in `fonts`.
 
 ## From Google Fonts
 
@@ -17,7 +17,7 @@ const image = await render(<h1>Hello 你好</h1>, {
 });
 ```
 
-Only the files your text needs are downloaded. You get weight 400 unless you ask for more.
+Takumi downloads only the subsets your text uses, and defaults to weight 400. Ask for extra weights, italic, or a variable weight range when you need them:
 
 ```tsx twoslash
 import { googleFonts } from "takumi-js/helpers";
@@ -32,18 +32,21 @@ See [every Google Fonts option](/docs/font-loading#google-fonts-options). On Clo
 
 ## From your own files [#loading-fonts]
 
+Read local font files into bytes and pass them in `data`. A plain string in `fonts` must be a URL, never a file path.
+
 ```tsx twoslash
 import { readFile } from "node:fs/promises";
 import { render } from "takumi-js";
 
-const fonts = [{ name: "Brand", data: await readFile("Brand.woff2") }]; // [!code highlight]
+const fonts = [
+  { name: "Brand", weight: 400, data: await readFile("Brand-Regular.woff2") }, // [!code highlight]
+  { name: "Brand", weight: 700, data: await readFile("Brand-Bold.woff2") },
+];
 
 const image = await render(<h1 style={{ fontFamily: "Brand" }}>Hello</h1>, { fonts });
 ```
 
-Put `Brand.woff2` beside your script. Read local files into bytes and pass them in `data`. A plain string in `fonts` must be a URL.
-
-Takumi reads WOFF2, WOFF, TTF, OTF, and TTC. Define the list once, outside your request handler, so renders [reuse the fonts](/docs/font-loading#reusing-fonts-across-renders).
+Takumi reads WOFF2, WOFF, TTF, OTF, and TTC. Define `fonts` once outside your request handler so renders [reuse loaded fonts](/docs/font-loading#reusing-fonts-across-renders).
 
 An [`@font-face` rule](/docs/font-loading#from-font-face-rules) works too.
 
@@ -51,7 +54,7 @@ An [`@font-face` rule](/docs/font-loading#from-font-face-rules) works too.
 
 ## Fallback chain
 
-When a font lacks a character, Takumi tries the others in `fonts` in order, then Geist. Set `fontFamilies` to choose another order.
+When a font lacks a character, Takumi tries the next entry in `fonts`, then Geist. Pass `fontFamilies` when you want a different fallback order, such as Latin first and CJK second.
 
 ```tsx twoslash
 import { render } from "takumi-js";
@@ -64,6 +67,8 @@ const image = await render(<h1>Hello こんにちは</h1>, {
 ```
 
 ## Variable axes & OpenType features
+
+Register a variable font file once without a `weight` field. Setting `weight` pins it to that single weight.
 
 ```tsx
 <h1
@@ -78,18 +83,16 @@ const image = await render(<h1>Hello こんにちは</h1>, {
 </h1>
 ```
 
-List a variable font file once, without a `weight`. A `weight` pins it to that one.
-
 ## Synthetic bold & italic
 
-If a font has no bold or italic, Takumi fakes it. `font-synthesis: none` turns that off.
+If a font has no bold or italic face, Takumi synthesizes one. Set `font-synthesis: none` to turn that off.
 
 <span id="styling-text" />
 <span id="flowing-text" />
 
 ## When text is missing
 
-A character no font covers prints a warning. Add a font that has it, or [load one when it happens](/docs/font-loading#load-fonts-for-missing-characters).
+Any character no font covers prints a warning. Add a font that covers it, or [load one on demand](/docs/font-loading#load-fonts-for-missing-characters).
 
 ```txt
 takumi: No font draws "世界". Add a font that covers them to `fonts`, or return one from `loadFallbacks`.

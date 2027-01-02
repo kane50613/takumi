@@ -7,15 +7,16 @@ Start with [Fonts](/docs/fonts).
 
 ## The `fonts` option
 
-`render`, `renderSvg`, `renderAnimation`, `measure`, and `ImageResponse` take `fonts`, as an array or a promise of one.
+`render`, `renderSvg`, `renderAnimation`, `measure`, and `ImageResponse` accept `fonts` as an array or a promise of one.
 
 | Entry      | Form                                                             |
 | ---------- | ---------------------------------------------------------------- |
 | URL string | Fetched when needed. Name, weight, and style come from the file. |
 | Raw bytes  | `Uint8Array`, `ArrayBuffer`, or `Buffer`.                        |
-| Descriptor | An object. Its fields override what the file reports.            |
+| Descriptor | An object whose fields override what the file reports.           |
 
 ```tsx twoslash
+import { readFile } from "node:fs/promises";
 import { render } from "takumi-js";
 
 const image = await render(<div tw="font-mono">let x = 1;</div>, {
@@ -23,30 +24,31 @@ const image = await render(<div tw="font-mono">let x = 1;</div>, {
     {
       name: "Geist Mono",
       generic: "monospace", // [!code highlight]
-      data: () => Bun.file("GeistMono.woff2").bytes(),
+      data: () => readFile("GeistMono.woff2"),
     },
   ],
 });
-await Bun.write("out.png", image);
 ```
 
-When `prepare` or `loadFallbacks` checks font coverage, Takumi reports missing family names and an unassigned `monospace` keyword up to the first available family. For example, `font-family: 'Geist Mono', monospace` produces no warning if you registered Geist Mono. The default `monospace` of elements such as `<code>` and `<pre>` produces none either. Set `generic: "monospace"` on a fixed-width font to avoid falling back to a proportional one.
+| Descriptor field | Effect                                                                                     |
+| ---------------- | ------------------------------------------------------------------------------------------ |
+| `name`           | The family name.                                                                           |
+| `data`           | Bytes, or a function that returns them.                                                    |
+| `weight`         | Pins the font to one weight. Omit it for a variable font.                                  |
+| `style`          | `"normal"` or `"italic"`.                                                                  |
+| `generic`        | Maps a generic keyword such as `monospace` (which `font-mono`, `<code>`, and `<pre>` use). |
+| `key`            | Identifies fonts loaded through a function. See [reuse](#reusing-fonts-across-renders).    |
+| `unicodeRange`   | Inclusive `[start, end]` codepoint ranges the font covers.                                 |
+| `cache`          | `"auto"` or `"none"`. See [Fonts used once](#fonts-used-once).                             |
+| `optional`       | `true` renders without the font [when it fails](#fonts-that-may-fail).                     |
 
-| Descriptor field | Effect                                                                                      |
-| ---------------- | ------------------------------------------------------------------------------------------- |
-| `name`           | The family name.                                                                            |
-| `data`           | Bytes, or a function that returns them.                                                     |
-| `weight`         | Pins the font to one weight. Leave it out for a variable font.                              |
-| `style`          | The font style.                                                                             |
-| `generic`        | A generic family such as `monospace`, which `font-mono` then finds.                         |
-| `key`            | Tells apart fonts that load through a function. See [reuse](#reusing-fonts-across-renders). |
-| `unicodeRange`   | Inclusive `[start, end]` codepoint ranges the font covers.                                  |
-| `cache`          | `"auto"` or `"none"`. See [Fonts used once](#fonts-used-once).                              |
-| `optional`       | `true` renders without the font [when it fails](#fonts-that-may-fail).                      |
+Takumi reads WOFF2, WOFF, TTF, OTF, and TTC. When two faces match equally, the one listed last wins. URL fonts follow the [fetch limits](/docs/images#fetch-limits) you pass in `images`.
 
-Takumi reads WOFF2, WOFF, TTF, OTF, and TTC. If two faces match equally, the one listed last wins. URL fonts follow the [fetch limits](/docs/images#fetch-limits) you pass in `images`.
+Set `generic: "monospace"` on a fixed-width font so `font-mono`, `<code>`, and `<pre>` do not fall back to Geist.
 
 ## Google Fonts options
+
+Pass `googleFonts(...)` directly to `fonts` (with or without `await`).
 
 ```ts twoslash
 import { googleFonts } from "takumi-js/helpers";
@@ -65,7 +67,7 @@ const fonts = await googleFonts([
 | `axes`       | none       | `{ tag: value }`, or `{ tag: "min..max" }` to vary it. |
 | `generic`    | none       | A generic family keyword for every subset.             |
 
-A weight range loads the variable font. To set request options, pass an object with `families`:
+A weight range loads the variable font. Pass an object with `families` to set request options:
 
 | Option      | Effect                                                 |
 | ----------- | ------------------------------------------------------ |
@@ -76,7 +78,7 @@ A weight range loads the variable font. To set request options, pass an object w
 | `cache`     | Your own `Map` for CSS responses.                      |
 | `baseUrl`   | A css2 mirror, such as `https://fonts.bunny.net/css2`. |
 
-It also takes `timeout`, `signal`, `maxBytes`, `allowUrl`, and `fetch`, as [images](/docs/images#fetch-limits) do. The timeout applies to each request, not the whole render.
+It also accepts `timeout`, `signal`, `maxBytes`, `allowUrl`, and `fetch`, matching [images](/docs/images#fetch-limits). The timeout applies per request, not to the whole render.
 
 ### Fonts for known text
 
@@ -87,9 +89,9 @@ const title = "東京の夜景";
 const fonts = await googleFonts({ families: ["Noto Sans JP"], text: title });
 ```
 
-Each face becomes one small file. Use it on Workers and other short-lived runtimes, or for titles that repeat. Leave it out on a long-running server with varied text.
+Each face becomes one small subset file. Use `text` on Workers and other short-lived runtimes, or for titles that repeat. Leave it out on long-running servers with varied text.
 
-Put all the text of a render in one `text`, or Arabic and Devanagari shaping can break. Past 6000 URL-encoded characters, `googleFonts` ignores `text`.
+Pass all of a render's text in one `text` string so Arabic and Devanagari shaping stays intact. Past 6000 URL-encoded characters, `googleFonts` ignores `text`.
 
 ## From `@font-face` rules
 
@@ -99,14 +101,13 @@ import { render } from "takumi-js";
 const image = await render(<div style={{ fontFamily: "Brand" }}>Hello</div>, {
   css: `@font-face { font-family: Brand; src: url("https://takumi.kane.tw/fonts/Geist.woff2"); }`,
 });
-await Bun.write("out.png", image);
 ```
 
-- Put the rule in `css` or a `<style>` tag. Only the files your text needs download.
-- If a `src` fails, the next one is tried.
-- `local()` names a font from `fonts`, by full name or PostScript name.
-- A relative URL needs your own `images.fetch`.
-- A renderer's `render()` without `prepare()` downloads nothing.
+- Put `@font-face` in `css` or a `<style>` tag. Only subsets used by the text download.
+- If one `src` fails, Takumi tries the next one.
+- `local()` matches a font from `fonts` by full name or PostScript name.
+- Relative URLs require a custom `images.fetch`.
+- On a custom `Renderer`, call `prepare()` first so `@font-face` URLs are downloaded.
 
 ## Fonts in CI and offline renders
 
@@ -119,18 +120,17 @@ const inter = await readFile("Inter.woff2");
 const image = await render(<div style={{ fontFamily: "Inter" }}>Hello</div>, {
   fonts: [{ name: "Inter", data: inter }],
 });
-await Bun.write("out.png", image);
 ```
 
 ## Subsetting
 
-Takumi downloads only the `unicode-range` subsets your text uses. A URL string or raw bytes is a whole file and always loads. A subset declared without a weight or style counts as normal until it loads.
+Takumi downloads only the `unicode-range` subsets your text actually uses. A URL string or raw bytes loads the whole file. A subset declared without a weight or style counts as normal until loaded.
 
 ## Reusing fonts across renders
 
 <span id="preloading-with-registerfont" />
 
-Define the list once, outside your handler. On Cloudflare Workers, [call `googleFonts()` inside `fetch()`](/docs/frameworks/cloudflare-workers#fonts) instead.
+Define `fonts` once outside your request handler. On Cloudflare Workers, [call `googleFonts()` inside `fetch()`](/docs/frameworks/cloudflare-workers#fonts) instead.
 
 ```tsx twoslash
 import { ImageResponse } from "takumi-js/response";
@@ -142,9 +142,9 @@ Bun.serve({
 });
 ```
 
-A renderer loads a font once and recognizes it by this:
+A renderer parses each font once and matches it on later renders by:
 
-| Entry                      | Recognized by                                                        |
+| Entry                      | Cache identity                                                       |
 | -------------------------- | -------------------------------------------------------------------- |
 | URL string                 | The URL.                                                             |
 | Raw bytes                  | The bytes.                                                           |
@@ -152,12 +152,11 @@ A renderer loads a font once and recognizes it by this:
 | Descriptor with a function | `key`, or else `name`, `weight`, `style`, `unicodeRange`, `generic`. |
 
 <Callout type="warn">
-  The function itself is not compared. Two different files with the same fields load as one. Give
-  each its own `key`.
+  The loader function itself is not compared. Two different files sharing the same fields will
+  collide unless each has its own `key`.
 </Callout>
 
-A render's `fonts` reach only that render. Any render can name a [`registerFont`](/docs/reference/renderer) font in
-`font-family`. It is a fallback only when the render has no `fonts` or `fontFamilies`.
+Fonts passed to `render()` apply to that render only. Fonts added with [`registerFont()`](/docs/reference/renderer) are available by `font-family` to every render on that renderer, and act as fallbacks when a render passes no `fonts` or `fontFamilies`.
 
 ## Releasing fonts
 
@@ -168,17 +167,17 @@ renderer.unregisterFont({ name: "Inter" }); // every face of Inter
 renderer.clearFonts(); // back to the built-in Geist
 ```
 
-A later render that lists a released font loads it again. To drop fonts automatically, see [Release fonts](/docs/caching#release-fonts).
+A later render that lists a released font loads it again. To release fonts automatically, see [Release fonts](/docs/caching#release-fonts).
 
 ## Fonts used once
 
-Set `cache: "none"` on a descriptor, or `cacheMode: "none"` on `googleFonts`. The renderer drops the font after the render. Subsets loaded with `text` are always dropped this way.
+Set `cache: "none"` on a descriptor, or `cacheMode: "none"` on `googleFonts()`. The renderer drops the parsed font once the render finishes. Subsets loaded with `text` always behave this way.
 
-The downloaded file stays in the [download store](/docs/caching#downloaded-bytes).
+The downloaded bytes stay in the [download store](/docs/caching#downloaded-bytes).
 
 ## Fonts that may fail
 
-A font that fails to download or decode rejects the render, unless it is optional. So does a URL that `allowUrl` refuses.
+A font that fails to download or decode rejects the render unless marked optional. A URL refused by `allowUrl` rejects the same way.
 
 ```ts twoslash
 import { fontFromUrl } from "takumi-js/helpers";
@@ -188,22 +187,22 @@ const fonts = [
 ];
 ```
 
-A descriptor takes `optional: true` directly. `fontFromUrl` uses its own fetch options, not the ones in `images`.
+A descriptor accepts `optional: true` directly. `fontFromUrl()` uses its own fetch options rather than `images`.
 
 ## What a render could not draw
 
-These print a `console.warn` starting with `takumi: `, and the render goes on:
+These log a `console.warn` starting with `takumi: ` while the render continues:
 
-- Characters no font covers.
-- A family in `font-family` or `fontFamilies` that no font provides.
+- Characters no loaded font covers.
+- A family in `font-family` or `fontFamilies` (or an unassigned `monospace` keyword before the first available family) that no loaded font provides.
 - An optional font or `@font-face` file that failed to load.
-- An image left out by [`throwOnError: false`](/docs/images#failed-fetches).
+- An image omitted by [`throwOnError: false`](/docs/images#failed-fetches).
 
-To capture them, [wrap `console.warn`](/docs/troubleshooting#handle-warnings). A renderer's `render()` without `prepare()` checks characters and families only when you pass `loadFallbacks`.
+To capture warnings programmatically, [wrap `console.warn`](/docs/troubleshooting#handle-warnings). On a custom renderer, `render()` without `prepare()` checks missing characters and families only when `loadFallbacks` is set.
 
 ## Load fonts for missing characters
 
-`loadFallbacks` runs only when no font covers some characters.
+`loadFallbacks` runs only when no loaded font covers some characters.
 
 ```tsx twoslash
 import { render } from "takumi-js";
@@ -217,10 +216,9 @@ const image = await render(<div>こんにちは</div>, {
     return fonts.map((font) => ({ type: "font", font }));
   },
 });
-await Bun.write("out.png", image);
 ```
 
-Each item has a `grapheme` and a `type`, `emoji` or `text`. Return any of these:
+Each entry has a `grapheme` and a `type` (`"emoji"` or `"text"`). Return any of:
 
 | Return                             | Effect                        |
 | ---------------------------------- | ----------------------------- |
@@ -228,4 +226,4 @@ Each item has a `grapheme` and a `type`, `emoji` or `text`. Return any of these:
 | `{ type: "image", grapheme, src }` | Draws an image in its place.  |
 | `undefined` or `[]`                | Renders with what is there.   |
 
-In `takumi-js`, your function replaces the one that draws emoji. Call [`defaultFallbacks()`](/docs/images#emoji) inside it to keep them. `loadFallbackFonts` is deprecated.
+In `takumi-js`, a custom `loadFallbacks` replaces the default emoji loader. Call [`defaultFallbacks()`](/docs/images#emoji) inside it to keep emoji working. `loadFallbackFonts` is deprecated.

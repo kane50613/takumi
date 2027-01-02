@@ -1,4 +1,7 @@
 mod cascade;
+/// Structured CSS capability catalog derived from the property table.
+#[cfg(feature = "css-catalog")]
+pub mod css_catalog;
 mod declaration;
 mod deprecated;
 mod lang;

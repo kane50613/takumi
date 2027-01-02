@@ -19,6 +19,7 @@ You only need `react` for JSX. HTML strings work without it.
 ## Draw an image [#render-an-image]
 
 ```tsx twoslash title="image.tsx"
+import { writeFile } from "node:fs/promises";
 import { render } from "takumi-js";
 
 const png = await render(
@@ -26,18 +27,18 @@ const png = await render(
   { width: 1200, height: 630 },
 );
 
-await Bun.write("hello.png", png);
+await writeFile("hello.png", png);
 ```
 
-Run `bun image.tsx`, and this is `hello.png`:
+Run it with Node.js or Bun, and this is `hello.png`:
 
 ![The word Hello on an amber background](/images/docs/hello.png)
 
-`tw` takes Tailwind classes, with no build step. [Plain CSS](/docs/styles) works too.
+`tw` takes Tailwind classes with no build step. [Plain CSS](/docs/styles) works too. See every supported property in the [CSS property reference](/docs/reference/css-properties).
 
 ## Serve it from a route [#serve-it-over-http]
 
-`ImageResponse` is a web `Response`. Return it from any route.
+`ImageResponse` is a standard `Response`. Return it from any route handler.
 
 ```tsx twoslash title="app/og/route.tsx"
 import { ImageResponse } from "takumi-js";
@@ -52,7 +53,8 @@ See the guide for [your framework](/docs/frameworks), or [make an avatar and nam
 <span id="load-a-font" />
 
 <Callout>
-  The built-in font only covers Western European text. [Load a font](/docs/fonts) for the rest.
+  Takumi bundles Geist for Western European text only. [Load a font](/docs/fonts) for CJK, Arabic,
+  or brand typefaces.
 </Callout>
 
 ## Next [#next-steps]
@@ -78,6 +80,6 @@ Coming from Satori or `next/og`? [Move over](/docs/migration/satori).
 npx skills add kane50613/takumi
 ```
 
-Add `.md` to any page's URL for Markdown, or start from [`/llms.txt`](https://takumi.kane.tw/llms.txt).
+Every npm package includes `CSS.md` with the supported CSS list, and the CLI answers property queries with `takumi css <name>`. Add `.md` to any page URL for Markdown, or start from [`/llms.txt`](https://takumi.kane.tw/llms.txt).
 
 <Moved to="/docs/runtimes" ids={["use-webassembly-in-nodejs"]} />
